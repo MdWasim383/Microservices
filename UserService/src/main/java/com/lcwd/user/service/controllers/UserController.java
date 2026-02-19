@@ -23,16 +23,14 @@ public class UserController {
        return ResponseEntity.status(HttpStatus.CREATED).body(user1);
     }
 
-    //single user get
-
+    // Get single user
     @GetMapping("/{userId}")
     public ResponseEntity<User> getSingleUser(@PathVariable String userId){
        User user = userService.getUser(userId);
         return ResponseEntity.ok(user);
     }
 
-    //all user get
-
+    //Get all user
     @GetMapping
     public ResponseEntity<List<User>> getAllUser(){
         List<User> allUser = userService.getAllUser();
