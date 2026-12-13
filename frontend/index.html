@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f7f5f0" />
+    <meta name="description" content="Find stays, explore hotels, and read guest ratings." />
+    <title>Stayfinder — Hotel discovery</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./config.js"></script>
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <a class="brand" href="#" data-action="home" aria-label="Stayfinder home">
+          <span class="brand-mark">s</span>
+          <span>stayfinder<span class="brand-period">.</span></span>
+        </a>
+        <nav class="main-nav" aria-label="Main navigation">
+          <a class="nav-link active" href="#" data-action="home">Discover</a>
+          <a class="nav-link" href="#hotels" data-action="hotels">Stays</a>
+          <a class="nav-link account-nav" href="#" data-action="my-bookings" hidden>My trips</a>
+        </nav>
+        <div class="top-actions" id="top-actions"></div>
+      </header>
+      <main id="main-content" tabindex="-1">
+        <section class="hero">
+          <div class="hero-content">
+            <p class="eyebrow"><span class="eyebrow-line"></span> A better way to get away</p>
+            <h1>Find your next<br /><em>favorite place.</em></h1>
+            <p class="hero-copy">Thoughtful stays, local character, and honest guest ratings. Your next great trip starts here.</p>
+            <a class="button button-dark" href="#hotels" data-action="hotels">Explore stays <span aria-hidden="true">↗</span></a>
+          </div>
+          <div class="hero-art" aria-hidden="true">
+            <div class="hero-image">
+              <div class="sun-disc"></div>
+              <div class="hill hill-back"></div>
+              <div class="hill hill-front"></div>
+              <div class="hero-caption"><span>Somewhere slower</span><span>01 / 03</span></div>
+            </div>
+            <span class="hero-stamp">GO<br />SOMEWHERE</span>
+          </div>
+          <div class="hero-bottom">
+            <span>Curated places, made for memorable days.</span>
+            <span class="scroll-note">SCROLL TO EXPLORE <span aria-hidden="true">↓</span></span>
+          </div>
+        </section>
+
+        <section class="content-section" id="hotels">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">The collection</p>
+              <h2>Places worth <em>the journey.</em></h2>
+            </div>
+            <p class="section-note">A growing collection of stays with a little something extra.</p>
+          </div>
+          <div id="notice" class="notice" role="status" hidden></div>
+          <div id="hotel-grid" class="hotel-grid" aria-live="polite"></div>
+          <div class="pagination" id="hotel-pagination"></div>
+        </section>
+
+        <section class="detail-section" id="hotel-detail" hidden></section>
+        <section class="my-bookings-section" id="my-bookings" hidden></section>
+
+        <section class="admin-section" id="admin-panel" hidden>
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">Workspace</p>
+              <h2>Manage the <em>details.</em></h2>
+            </div>
+            <span class="admin-badge">ADMIN ACCESS</span>
+          </div>
+          <div class="admin-tabs" role="tablist" aria-label="Management sections">
+            <button class="admin-tab active" data-admin-tab="hotels" role="tab">Hotels</button>
+            <button class="admin-tab" data-admin-tab="ratings" role="tab">Ratings</button>
+            <button class="admin-tab" data-admin-tab="users" role="tab">Users</button>
+            <button class="admin-tab" data-admin-tab="bookings" role="tab">Bookings</button>
+            <button class="admin-tab" data-admin-tab="occupancy" role="tab">Occupancy</button>
+          </div>
+          <div id="admin-content"></div>
+        </section>
+
+        <section class="closing-banner">
+          <div>
+            <p class="eyebrow">Make room for somewhere new</p>
+            <h2>Your next story<br />starts <em>out there.</em></h2>
+          </div>
+          <a href="#hotels" data-action="hotels" class="circle-link" aria-label="Explore all stays">↗</a>
+        </section>
+      </main>
+      <footer class="footer">
+        <a class="brand footer-brand" href="#" data-action="home"><span class="brand-mark">s</span><span>stayfinder<span class="brand-period">.</span></span></a>
+        <span>Find a place to feel somewhere else.</span>
+        <span>© <span id="year"></span> Stayfinder</span>
+      </footer>
+    </div>
+
+    <dialog id="auth-dialog" class="modal">
+      <form method="dialog" class="modal-close-form"><button class="icon-button modal-close" aria-label="Close dialog">×</button></form>
+      <div class="modal-content">
+        <p class="eyebrow" id="auth-eyebrow">Welcome back</p>
+        <h2 id="auth-title">Sign in to<br /><em>your account.</em></h2>
+        <p class="form-intro" id="auth-intro">Sign in to manage your account and stays.</p>
+        <div class="auth-switch">
+          <button type="button" class="auth-mode active" data-auth-mode="login">Sign in</button>
+          <button type="button" class="auth-mode" data-auth-mode="register">Create account</button>
+          <button type="button" class="auth-mode auth-admin-mode" data-auth-mode="admin">Admin sign in</button>
+        </div>
+        <form id="auth-form" class="form-stack">
+          <label id="auth-name-label" hidden>Full name<input name="displayName" autocomplete="name" maxlength="100" placeholder="How should we address you?" /></label>
+          <label>Email address<input name="email" type="email" autocomplete="email" maxlength="255" required placeholder="you@example.com" /></label>
+          <label>Password<input name="password" type="password" autocomplete="current-password" minlength="12" maxlength="72" required placeholder="At least 12 characters" /></label>
+          <p class="form-error" id="auth-error" role="alert" hidden></p>
+          <button class="button button-dark button-wide" type="submit"><span id="auth-submit-label">Sign in</span><span aria-hidden="true">↗</span></button>
+        </form>
+        <p class="security-note" id="auth-security-note">Your account is protected with secure, short-lived access tokens.</p>
+      </div>
+    </dialog>
+
+    <dialog id="hotel-dialog" class="modal modal-wide">
+      <form method="dialog" class="modal-close-form"><button class="icon-button modal-close" aria-label="Close dialog">×</button></form>
+      <div class="modal-content">
+        <p class="eyebrow">Stay details</p>
+        <h2 id="hotel-form-title">Add a <em>hotel.</em></h2>
+        <form id="hotel-form" class="form-stack">
+          <input type="hidden" name="id" />
+          <label>Hotel name<input name="name" required maxlength="150" /></label>
+          <label>Location<input name="location" required maxlength="255" /></label>
+          <label>About<textarea name="about" rows="4" maxlength="2000"></textarea></label>
+          <p class="form-error" id="hotel-form-error" role="alert" hidden></p>
+          <button class="button button-dark button-wide" type="submit"><span>Save hotel</span><span aria-hidden="true">↗</span></button>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog id="rating-dialog" class="modal modal-wide">
+      <form method="dialog" class="modal-close-form"><button class="icon-button modal-close" aria-label="Close dialog">×</button></form>
+      <div class="modal-content">
+        <p class="eyebrow">Guest rating</p>
+        <h2 id="rating-form-title">Add a <em>rating.</em></h2>
+        <form id="rating-form" class="form-stack">
+          <input type="hidden" name="ratingId" />
+          <input type="hidden" name="userId" />
+          <label>Hotel<select name="hotelId" required></select></label>
+          <label>Rating
+            <select name="rating" required>
+              <option value="5">5 — Loved it</option><option value="4">4 — Great</option><option value="3">3 — Good</option><option value="2">2 — Fair</option><option value="1">1 — Poor</option>
+            </select>
+          </label>
+          <label>Feedback<textarea name="feedback" rows="4" maxlength="2000"></textarea></label>
+          <p class="form-error" id="rating-form-error" role="alert" hidden></p>
+          <button class="button button-dark button-wide" type="submit"><span>Save rating</span><span aria-hidden="true">↗</span></button>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog id="user-dialog" class="modal modal-wide">
+      <form method="dialog" class="modal-close-form"><button class="icon-button modal-close" aria-label="Close dialog">×</button></form>
+      <div class="modal-content">
+        <p class="eyebrow">Guest profile</p>
+        <h2 id="user-form-title">Add a <em>profile.</em></h2>
+        <form id="user-form" class="form-stack">
+          <input type="hidden" name="userId" />
+          <label>Name<input name="name" required maxlength="100" /></label>
+          <label>Email address<input name="email" type="email" required maxlength="255" /></label>
+          <label>About<textarea name="about" rows="4" maxlength="1000"></textarea></label>
+          <p class="form-error" id="user-form-error" role="alert" hidden></p>
+          <button class="button button-dark button-wide" type="submit"><span>Save profile</span><span aria-hidden="true">↗</span></button>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog id="room-dialog" class="modal modal-wide">
+      <form method="dialog" class="modal-close-form"><button class="icon-button modal-close" aria-label="Close dialog">×</button></form>
+      <div class="modal-content">
+        <p class="eyebrow">Room inventory</p>
+        <h2 id="room-form-title">Add a <em>room type.</em></h2>
+        <form id="room-form" class="form-stack">
+          <input type="hidden" name="roomTypeId" />
+          <label>Room type name<input name="name" required maxlength="100" placeholder="Deluxe king" /></label>
+          <label>Description<textarea name="description" rows="3" maxlength="1000"></textarea></label>
+          <label>Maximum guests per room<input name="maxGuests" type="number" min="1" value="2" required /></label>
+          <label>Total rooms of this type<input name="totalRooms" type="number" min="1" value="1" required /></label>
+          <label>Price per night<input name="pricePerNight" type="number" min="0" step="0.01" required placeholder="125.00" /></label>
+          <p class="form-error" id="room-form-error" role="alert" hidden></p>
+          <button class="button button-dark button-wide" type="submit"><span>Save room type</span><span aria-hidden="true">↗</span></button>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog id="booking-dialog" class="modal modal-wide">
+      <form method="dialog" class="modal-close-form"><button class="icon-button modal-close" aria-label="Close dialog">×</button></form>
+      <div class="modal-content">
+        <p class="eyebrow">Your next stay</p>
+        <h2>Request a <em>booking.</em></h2>
+        <p class="form-intro">Your reservation is pending until the hotel confirms it. It holds inventory now; numbered rooms are assigned on confirmation.</p>
+        <form id="booking-form" class="form-stack">
+          <input type="hidden" name="roomTypeId" />
+          <label>Check in<input name="checkIn" type="date" required /></label>
+          <label>Check out<input name="checkOut" type="date" required /></label>
+          <label>Guests<input name="guests" type="number" min="1" value="1" required /></label>
+          <label>Rooms<input name="rooms" type="number" min="1" value="1" required /></label>
+          <p class="form-error" id="booking-form-error" role="alert" hidden></p>
+          <button class="button button-dark button-wide" type="submit"><span>Request booking</span><span aria-hidden="true">↗</span></button>
+        </form>
+      </div>
+    </dialog>
+  </body>
+</html>
