@@ -1,0 +1,3 @@
+ALTER TABLE hotel_bookings
+    ADD COLUMN checked_in_at TIMESTAMP WITH TIME ZONE,
+    ADD COLUMN checked_out_at TIMESTAMP WITH TIME ZONE;
