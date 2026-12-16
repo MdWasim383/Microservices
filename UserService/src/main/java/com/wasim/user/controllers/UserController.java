@@ -6,6 +6,7 @@ import com.wasim.user.exceptions.ResourceNotFoundException;
 import com.wasim.user.payload.ApiResponse;
 import com.wasim.user.payload.PagedResponse;
 import com.wasim.user.payload.ProfileRequest;
+import com.wasim.user.payload.PublicUserName;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +45,12 @@ public class UserController {
         }
         return ResponseEntity.ok(userService.saveProfile(
                 jwt.getSubject(), email, request.name(), request.about()));
+    }
+
+    @GetMapping("/{userId}/display-name")
+    public ResponseEntity<PublicUserName> getPublicDisplayName(@PathVariable String userId) {
+        User user = userService.getProfile(userId);
+        return ResponseEntity.ok(new PublicUserName(user.getUserId(), user.getName()));
     }
 
     //create

@@ -16,9 +16,13 @@ Open [http://localhost:5173](http://localhost:5173). To use another Gateway addr
 
 - Public paginated hotel browsing, room-type details, and date-specific room availability.
 - Date-based reservation requests, personal trip history, guest cancellation, and administrator confirmation/cancellation.
+- Optional booking confirmation, cancellation, and check-in emails when HotelService SMTP notifications are enabled.
 - Individual numbered-room assignments, administrator check-in/check-out actions, and a live occupancy dashboard.
+- Housekeeping and maintenance controls; rooms in cleaning or maintenance are removed from available booking inventory.
 - Signed-in guest ratings; administrators retain edit/delete controls.
+- Guest ratings show the reviewer's display name from the public, name-only profile endpoint.
 - Account registration and sign-in through `/auth/register` and `/auth/login`.
+- Forgot-password requests and one-time password-reset links; AuthService must have SMTP configured and `PASSWORD_RESET_MAIL_ENABLED=true`.
 - Guest profiles are automatically provisioned on registration or next sign-in and appear in the administrator's Users section.
 - Session-only storage for the 15-minute bearer token; signing out clears it.
 - Administrator-only hotel, rating, and user-profile create, edit, and delete screens.
@@ -34,4 +38,8 @@ mvn -pl AuthService spring-boot:run
 
 Set the same `JWT_SECRET` (at least 32 bytes) in AuthService, ApiGateway, HotelService, RatingService, and UserService. Then use **Admin sign in** in the frontend with the configured credentials. Bootstrap only creates an `ADMIN` when the configured email is unused; it does not promote an existing `USER`. Never commit real passwords or JWT secrets. The frontend only hides/shows controls for usability—the backend enforces access.
 
-An administrator must add room types and set their room count, guest capacity, and nightly price before a hotel can accept reservations. Opening a hotel now automatically checks availability for tomorrow through the following day; guests can change the dates and guest count. Hotels without room types show an empty-inventory message. Pending reservations hold aggregate inventory; confirming assigns numbered rooms. Admins can check guests in during their reserved stay and check them out on or after the booked departure date. The Occupancy tab shows today's arrivals and departures and each physical room's available/occupied state. Occupancy changes are manual and are not connected to door locks or external property-management systems; payment processing is not included.
+To enable password recovery, configure AuthService with `PASSWORD_RESET_MAIL_ENABLED=true`, SMTP settings (`MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_SMTP_AUTH`, `MAIL_SMTP_STARTTLS`, and `MAIL_FROM`), and the public frontend origin in `FRONTEND_URL`. Links expire after 30 minutes by default and can be requested once per account per minute. Recovery returns a generic response whether or not an account exists.
+
+HotelService can use the same SMTP variables to email guests when their booking is confirmed, cancelled, or checked in. Set `BOOKING_EMAIL_NOTIFICATIONS_ENABLED=true` in the HotelService environment to enable these optional notifications; delivery is disabled by default and happens after the booking change commits.
+
+An administrator must add room types and set their room count, guest capacity, and nightly price before a hotel can accept reservations. Opening a hotel now automatically checks availability for tomorrow through the following day; guests can change the dates and guest count. Hotels without room types show an empty-inventory message. Pending reservations hold aggregate inventory; confirming assigns numbered rooms. Admins can check guests in during their reserved stay and check them out on or after the booked departure date. Checkout changes rooms to **CLEANING**; staff mark them **AVAILABLE** after housekeeping or move them to **MAINTENANCE**. After repairs, rooms return to cleaning before being made available. The Occupancy tab shows today's arrivals and departures and room status; non-available rooms cannot be assigned or booked. These are manual operations, not connected to door locks or external property-management systems; payment processing is not included.

@@ -63,6 +63,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/hotels/bookings/*/check-out").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/hotels/bookings/*/assign-rooms").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/hotels/bookings/*/status").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/hotels/physical-rooms/*/status").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/hotels/bookings").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/hotels/bookings/*").authenticated()
                         .requestMatchers(HttpMethod.GET, "/hotels/**").permitAll()

@@ -6,9 +6,9 @@
     <meta name="theme-color" content="#f7f5f0" />
     <meta name="description" content="Find stays, explore hotels, and read guest ratings." />
     <title>Stayfinder — Hotel discovery</title>
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./styles.css?v=20261216-booking-status-refresh-7" />
     <script src="./config.js"></script>
-    <script type="module" src="./app.js"></script>
+    <script type="module" src="./app.js?v=20261216-booking-status-refresh-7"></script>
   </head>
   <body>
     <div id="app">
@@ -76,7 +76,7 @@
             <button class="admin-tab" data-admin-tab="ratings" role="tab">Ratings</button>
             <button class="admin-tab" data-admin-tab="users" role="tab">Users</button>
             <button class="admin-tab" data-admin-tab="bookings" role="tab">Bookings</button>
-            <button class="admin-tab" data-admin-tab="occupancy" role="tab">Occupancy</button>
+            <button class="admin-tab" data-admin-tab="occupancy" role="tab">Rooms &amp; housekeeping</button>
           </div>
           <div id="admin-content"></div>
         </section>
@@ -114,6 +114,31 @@
           <p class="form-error" id="auth-error" role="alert" hidden></p>
           <button class="button button-dark button-wide" type="submit"><span id="auth-submit-label">Sign in</span><span aria-hidden="true">↗</span></button>
         </form>
+        <button id="forgot-password-link" class="text-button" type="button" data-action="forgot-password">Forgot your password?</button>
+        <section id="forgot-password-view" hidden>
+          <p class="eyebrow">Account recovery</p>
+          <h2>Reset your<br /><em>password.</em></h2>
+          <p class="form-intro">Enter the email address linked to your account. If it exists, we'll send a one-time reset link.</p>
+          <form id="forgot-password-form" class="form-stack">
+            <label>Email address<input name="email" type="email" autocomplete="email" maxlength="255" required placeholder="you@example.com" /></label>
+            <p class="form-error" id="forgot-password-error" role="alert" hidden></p>
+            <p class="security-note" id="forgot-password-status" role="status" hidden></p>
+            <button class="button button-dark button-wide" type="submit"><span>Send reset link</span><span aria-hidden="true">↗</span></button>
+          </form>
+          <button class="text-button recovery-back" type="button" data-action="recovery-back">Back to sign in</button>
+        </section>
+        <section id="reset-password-view" hidden>
+          <p class="eyebrow">Account recovery</p>
+          <h2>Choose a new<br /><em>password.</em></h2>
+          <p class="form-intro">Use at least 12 characters. Reset links expire after 30 minutes and can only be used once.</p>
+          <form id="reset-password-form" class="form-stack">
+            <input type="hidden" name="token" />
+            <label>New password<input name="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="72" required placeholder="At least 12 characters" /></label>
+            <p class="form-error" id="reset-password-error" role="alert" hidden></p>
+            <button class="button button-dark button-wide" type="submit"><span>Update password</span><span aria-hidden="true">↗</span></button>
+          </form>
+          <button class="text-button recovery-back" type="button" data-action="recovery-back">Back to sign in</button>
+        </section>
         <p class="security-note" id="auth-security-note">Your account is protected with secure, short-lived access tokens.</p>
       </div>
     </dialog>

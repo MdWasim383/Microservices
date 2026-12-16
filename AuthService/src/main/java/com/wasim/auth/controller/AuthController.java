@@ -3,7 +3,10 @@ package com.wasim.auth.controller;
 import com.wasim.auth.payload.AccountResponse;
 import com.wasim.auth.payload.AuthRequest;
 import com.wasim.auth.payload.AuthResponse;
+import com.wasim.auth.payload.ForgotPasswordRequest;
+import com.wasim.auth.payload.MessageResponse;
 import com.wasim.auth.payload.RefreshRequest;
+import com.wasim.auth.payload.ResetPasswordRequest;
 import com.wasim.auth.AuthenticationService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -48,6 +51,17 @@ public class AuthController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logout(@Valid @RequestBody RefreshRequest request) {
         authenticationService.logout(request.refreshToken());
+    }
+
+    @PostMapping("/forgot-password")
+    public MessageResponse forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+        return new MessageResponse(authenticationService.requestPasswordReset(request.email()));
+    }
+
+    @PostMapping({"/reset-password", "/password-reset"})
+    public MessageResponse resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+        authenticationService.resetPassword(request.token(), request.newPassword());
+        return new MessageResponse("Your password has been updated. Sign in with your new password.");
     }
 
     @GetMapping("/me")

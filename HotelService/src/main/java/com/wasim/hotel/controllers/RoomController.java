@@ -1,7 +1,10 @@
 package com.wasim.hotel.controllers;
 
+import com.wasim.hotel.entities.HotelRoom;
+import com.wasim.hotel.entities.RoomUnitStatus;
 import com.wasim.hotel.entities.RoomType;
 import com.wasim.hotel.payload.AvailabilityResponse;
+import com.wasim.hotel.payload.RoomUnitStatusRequest;
 import com.wasim.hotel.payload.RoomTypeRequest;
 import com.wasim.hotel.services.RoomBookingService;
 import jakarta.validation.Valid;
@@ -61,5 +64,11 @@ public class RoomController {
     public ResponseEntity<Void> deleteRoomType(@PathVariable String roomTypeId) {
         roomBookingService.deleteRoomType(roomTypeId);
         return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/physical-rooms/{roomId}/status")
+    public HotelRoom changeRoomStatus(
+            @PathVariable String roomId, @Valid @RequestBody RoomUnitStatusRequest request) {
+        return roomBookingService.changeRoomUnitStatus(roomId, request.status());
     }
 }

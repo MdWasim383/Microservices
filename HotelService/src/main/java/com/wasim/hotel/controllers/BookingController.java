@@ -35,7 +35,7 @@ public class BookingController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public HotelBooking create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody BookingRequest request) {
-        return roomBookingService.createBooking(jwt.getSubject(), request);
+        return roomBookingService.createBooking(jwt.getSubject(), jwt.getClaimAsString("email"), request);
     }
 
     @GetMapping("/mine")
