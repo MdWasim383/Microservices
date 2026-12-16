@@ -178,6 +178,8 @@ h1 em, h2 em, h3 em { color: var(--green); font-family: var(--serif); font-weigh
 .status-confirmed { background: #e3ede1; color: #3b6548; }
 .status-checked_in, .status-occupied { background: #e3eaf1; color: #3d5a77; }
 .status-checked_out { background: #e9e7e1; color: #77776d; }
+.status-cleaning { background: #f5ead7; color: #8a6531; }
+.status-maintenance { background: #f2e5e2; color: #934a40; }
 .status-cancelled { background: #f2e5e2; color: #934a40; }
 .occupancy-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; margin-top: 21px; }
 .occupancy-summary article { display: flex; flex-direction: column; gap: 10px; padding: 18px; border: 1px solid #eeece6; background: #f8f7f3; }
@@ -225,6 +227,10 @@ h1 em, h2 em, h3 em { color: var(--green); font-family: var(--serif); font-weigh
 .mini-action:hover { text-decoration: underline; }
 .danger-text { color: #ae4a3e; }
 .rating-pill { padding: 5px 7px; background: #f2eee4; color: #806334; font-size: 9px; white-space: nowrap; }
+.email-status { display: inline-block; margin-top: 5px; color: #85867d; font-size: 9px; font-weight: 700; }
+.email-sent { color: #3a6b4b; }
+.email-failed { color: #ae4a3e; }
+.email-disabled, .email-no_email { color: #8a6b3a; }
 
 .closing-banner { min-height: 304px; padding: 50px 11.7%; display: flex; align-items: center; justify-content: space-between; background: #e7ebe2; }
 .closing-banner .eyebrow { margin-bottom: 15px; }

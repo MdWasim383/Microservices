@@ -52,4 +52,16 @@ class UserPaginationControllerTest {
                         && pageable.getPageSize() == 1
                         && pageable.getSort().getOrderFor("name").isDescending()));
     }
+
+    @Test
+    void exposesOnlyDisplayNameForPublicRatingAttribution() throws Exception {
+        when(userService.getProfile("user-1"))
+                .thenReturn(User.builder().userId("user-1").name("Alice").email("alice@example.com").build());
+
+        mockMvc.perform(get("/users/user-1/display-name"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value("user-1"))
+                .andExpect(jsonPath("$.name").value("Alice"))
+                .andExpect(jsonPath("$.email").doesNotExist());
+    }
 }

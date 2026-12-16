@@ -34,6 +34,33 @@ class GatewaySecurityTest {
     }
 
     @Test
+    void passwordRecoveryEndpointsArePublic() {
+        webTestClient.post()
+                .uri("/auth/forgot-password")
+                .header(HttpHeaders.CONTENT_TYPE, "application/json")
+                .bodyValue("{\"email\":\"person@example.com\"}")
+                .exchange()
+                .expectStatus().value(status ->
+                        assertTrue(status != 401 && status != 403));
+
+        webTestClient.post()
+                .uri("/auth/reset-password")
+                .header(HttpHeaders.CONTENT_TYPE, "application/json")
+                .bodyValue("{\"token\":\"one-time-token\",\"newPassword\":\"long-enough-password\"}")
+                .exchange()
+                .expectStatus().value(status ->
+                        assertTrue(status != 401 && status != 403));
+
+        webTestClient.post()
+                .uri("/auth/password-reset")
+                .header(HttpHeaders.CONTENT_TYPE, "application/json")
+                .bodyValue("{\"token\":\"one-time-token\",\"newPassword\":\"long-enough-password\"}")
+                .exchange()
+                .expectStatus().value(status ->
+                        assertTrue(status != 401 && status != 403));
+    }
+
+    @Test
     void browsingEndpointsArePublic() {
         webTestClient.get()
                 .uri("/hotels")
@@ -43,6 +70,12 @@ class GatewaySecurityTest {
 
         webTestClient.get()
                 .uri("/ratings")
+                .exchange()
+                .expectStatus().value(status ->
+                        assertTrue(status != 401 && status != 403));
+
+        webTestClient.get()
+                .uri("/users/user-1/display-name")
                 .exchange()
                 .expectStatus().value(status ->
                         assertTrue(status != 401 && status != 403));

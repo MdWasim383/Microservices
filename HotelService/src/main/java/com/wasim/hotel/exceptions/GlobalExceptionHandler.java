@@ -6,6 +6,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -35,9 +37,10 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(body);
     }
 
-    @ExceptionHandler(BookingConflictException.class)
-    public ResponseEntity<Map<String, Object>> conflictHandler(BookingConflictException ex) {
-        return errorResponse(HttpStatus.CONFLICT, ex.getMessage());
+    @ExceptionHandler({PessimisticLockingFailureException.class, DataIntegrityViolationException.class})
+    public ResponseEntity<Map<String, Object>> conflictHandler(Exception ex) {
+        return errorResponse(HttpStatus.CONFLICT,
+                "The reservation or room inventory changed concurrently. Please retry.");
     }
 
     @ExceptionHandler(InvalidBookingException.class)
@@ -48,6 +51,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<Map<String, Object>> accessDeniedHandler(AccessDeniedException ex) {
         return errorResponse(HttpStatus.FORBIDDEN, ex.getMessage());
+    }
+
+    @ExceptionHandler(BookingConflictException.class)
+    public ResponseEntity<Map<String, Object>> bookingConflictHandler(BookingConflictException ex) {
+        return errorResponse(HttpStatus.CONFLICT, ex.getMessage());
     }
 
     private ResponseEntity<Map<String, Object>> errorResponse(HttpStatus status, String message) {

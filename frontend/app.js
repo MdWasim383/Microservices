@@ -1,5 +1,7 @@
 const API_BASE = (window.STAYFINDER_CONFIG?.apiBaseUrl || "http://localhost:8084").replace(/\/$/, "");
 const TOKEN_KEY = "stayfinder.session";
+const BOOKING_RELOAD_VIEW_KEY = "stayfinder.bookingReloadView";
+const BOOKING_REFRESH_PARAM = "_bookingRefresh";
 const PAGE_SIZE = 12;
 
 class ApiError extends Error {
@@ -7,6 +9,19 @@ class ApiError extends Error {
     super(message);
     this.name = "ApiError";
     this.status = status;
+  }
+}
+
+async function updateRoomUnitStatus(roomId, status) {
+  try {
+    await request(`/hotels/physical-rooms/${encodeURIComponent(roomId)}/status`, {
+      method: "PUT",
+      body: JSON.stringify({ status })
+    });
+    showNotice(`Room status updated to ${status.toLowerCase()}.`, "success");
+    await loadAdminTab("occupancy");
+  } catch (error) {
+    showNotice(error.message, "error");
   }
 }
 
@@ -38,13 +53,15 @@ const state = {
   hotelTotalPages: 0,
   selectedHotel: null,
   selectedRatings: [],
+  reviewerNameCache: new Map(),
   selectedRatingCount: 0,
   roomTypes: [],
   availableRoomTypes: null,
   searchDates: null,
   adminTab: "hotels",
-  adminData: { hotels: [], ratings: [], users: [], bookings: [], occupancy: null },
-  authMode: "login"
+  adminData: { hotels: [], ratings: [], users: [], bookings: [], roomTypesByHotel: {}, occupancy: null },
+  authMode: "login",
+  recoveryMode: null
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -98,9 +115,13 @@ function isAdmin() {
 
 async function request(path, options = {}) {
   const headers = new Headers(options.headers || {});
+  const passwordRecoveryRequest = path === "/auth/forgot-password"
+    || path === "/auth/reset-password" || path === "/auth/password-reset";
   headers.set("Accept", "application/json");
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
-  if (state.session?.accessToken) headers.set("Authorization", `Bearer ${state.session.accessToken}`);
+  if (state.session?.accessToken && !passwordRecoveryRequest) {
+    headers.set("Authorization", `Bearer ${state.session.accessToken}`);
+  }
 
   let response;
   try {
@@ -110,7 +131,8 @@ async function request(path, options = {}) {
   }
 
   if (response.status === 401) {
-    if (state.session && !path.startsWith("/auth/login") && !path.startsWith("/auth/register") && !path.startsWith("/auth/refresh")) {
+    if (state.session && !passwordRecoveryRequest
+      && !path.startsWith("/auth/login") && !path.startsWith("/auth/register") && !path.startsWith("/auth/refresh")) {
       const refreshed = await refreshSession();
       if (refreshed) return request(path, options);
       await logout(false);
@@ -228,7 +250,7 @@ async function showHotel(id) {
       request(`/hotels/${encodeURIComponent(id)}/rooms`)
     ]);
     state.selectedHotel = hotel;
-    state.selectedRatings = ratingsPage.content || [];
+    state.selectedRatings = await addRatingReviewerNames(ratingsPage.content || []);
     state.selectedRatingCount = ratingsPage.totalElements || 0;
     state.roomTypes = roomTypes || [];
     state.availableRoomTypes = null;
@@ -273,14 +295,31 @@ function renderHotelDetail() {
       <form class="availability-search" id="availability-form">
         <label>Check in<input type="date" name="checkIn" min="${localDateString(new Date())}" required /></label>
         <label>Check out<input type="date" name="checkOut" min="${localDateString(new Date(Date.now() + 86400000))}" required /></label>
-        <label>Guests<input type="number" name="guests" min="1" value="2" required /></label>
+        <label>Guests<input type="number" name="guests" min="1" value="1" required /></label>
         <button class="button button-dark" type="submit">Check availability <span>↗</span></button>
       </form>
       <div id="room-type-list">${renderRoomTypes()}</div>
     </div>
     <div class="ratings-block"><div class="ratings-heading"><div><p class="eyebrow">The guestbook</p><h3>Words from <em>the road.</em></h3></div><span>${ratings.length} ${ratings.length === 1 ? "STORY" : "STORIES"}</span></div>
-    <div class="rating-list">${ratings.length ? ratings.map((rating, index) => `<article class="rating-card"><div class="rating-card-top"><span class="rating-stars">${"★".repeat(Math.max(0, Math.min(5, Number(rating.rating) || 0)))}</span><span class="rating-index">0${index + 1}</span></div><p>${escapeHtml(rating.feedback || "A lovely stay.")}</p><div class="rating-reviewer"><span class="reviewer-avatar">${escapeHtml(initials(rating.userId))}</span><span>Guest <small>Stayfinder traveller</small></span><strong>${Number(rating.rating) || 0}/5</strong></div></article>`).join("") : `<div class="empty-ratings">No guest notes yet. The first story is waiting to be told.</div>`}</div>
+    <div class="rating-list">${ratings.length ? ratings.map((rating, index) => `<article class="rating-card"><div class="rating-card-top"><span class="rating-stars">${"★".repeat(Math.max(0, Math.min(5, Number(rating.rating) || 0)))}</span><span class="rating-index">0${index + 1}</span></div><p>${escapeHtml(rating.feedback || "A lovely stay.")}</p><div class="rating-reviewer"><span class="reviewer-avatar">${escapeHtml(initials(rating.reviewerName || "Guest"))}</span><span>${escapeHtml(rating.reviewerName || "Guest")} <small>Stayfinder traveller</small></span><strong>${Number(rating.rating) || 0}/5</strong></div></article>`).join("") : `<div class="empty-ratings">No guest notes yet. The first story is waiting to be told.</div>`}</div>
     ${state.session ? `<button class="button button-outline rate-hotel-button" data-action="add-rating" data-hotel-id="${escapeHtml(hotel.id)}">Share your experience ↗</button>` : `<p class="member-note">Sign in to share a rating.</p>`}</div>`;
+}
+
+async function addRatingReviewerNames(ratings) {
+  const userIds = [...new Set(ratings.map((rating) => String(rating.userId || "")).filter(Boolean))]
+    .filter((userId) => !state.reviewerNameCache.has(userId));
+  await Promise.all(userIds.map(async (userId) => {
+    try {
+      const profile = await request(`/users/${encodeURIComponent(userId)}/display-name`);
+      state.reviewerNameCache.set(userId, profile.name || null);
+    } catch {
+      state.reviewerNameCache.set(userId, null);
+    }
+  }));
+  return ratings.map((rating) => ({
+    ...rating,
+    reviewerName: state.reviewerNameCache.get(String(rating.userId || "")) || null
+  }));
 }
 
 function localDateString(date) {
@@ -320,11 +359,83 @@ function closeDetail() {
 }
 
 function openAuth(mode) {
+  state.recoveryMode = null;
   state.authMode = mode === "register" ? "register" : mode === "admin" ? "admin" : "login";
   $("#auth-form").reset();
   $("#auth-error").hidden = true;
+  showRecoveryView(null);
   renderAuthMode();
   $("#auth-dialog").showModal();
+}
+
+function showRecoveryView(mode) {
+  state.recoveryMode = mode;
+  const recovering = mode !== null;
+  $("#auth-eyebrow").hidden = recovering;
+  $("#auth-title").hidden = recovering;
+  $("#auth-intro").hidden = recovering;
+  $(".auth-switch").hidden = recovering || state.authMode === "admin";
+  $("#auth-form").hidden = recovering;
+  $("#forgot-password-link").hidden = recovering || state.authMode !== "login";
+  $("#auth-security-note").hidden = recovering;
+  $("#forgot-password-view").hidden = mode !== "forgot";
+  $("#reset-password-view").hidden = mode !== "reset";
+}
+
+function openForgotPassword() {
+  $("#forgot-password-form").reset();
+  $("#forgot-password-form [name=email]").value = $("#auth-form [name=email]").value.trim();
+  $("#forgot-password-error").hidden = true;
+  $("#forgot-password-status").hidden = true;
+  showRecoveryView("forgot");
+}
+
+async function submitForgotPassword(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submitButton = form.querySelector('button[type="submit"]');
+  const error = $("#forgot-password-error");
+  const status = $("#forgot-password-status");
+  error.hidden = true;
+  status.hidden = true;
+  submitButton.disabled = true;
+  try {
+    const result = await request("/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email: new FormData(form).get("email") })
+    });
+    status.textContent = result.message;
+    status.hidden = false;
+  } catch (requestError) {
+    error.textContent = requestError.message;
+    error.hidden = false;
+  } finally {
+    submitButton.disabled = false;
+  }
+}
+
+async function submitResetPassword(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submitButton = form.querySelector('button[type="submit"]');
+  const error = $("#reset-password-error");
+  error.hidden = true;
+  submitButton.disabled = true;
+  try {
+    const data = Object.fromEntries(new FormData(form).entries());
+    const result = await request("/auth/password-reset", {
+      method: "POST",
+      body: JSON.stringify(data)
+    });
+    $("#auth-dialog").close();
+    showNotice(result.message, "success");
+    form.reset();
+  } catch (requestError) {
+    error.textContent = requestError.message;
+    error.hidden = false;
+  } finally {
+    submitButton.disabled = false;
+  }
 }
 
 function renderAuthMode() {
@@ -349,6 +460,7 @@ function renderAuthMode() {
     ? "Admin access is provisioned by the server; public registration cannot create administrators."
     : "Your account is protected with secure, short-lived access tokens.";
   $$(".auth-mode").forEach((button) => button.classList.toggle("active", button.dataset.authMode === state.authMode));
+  if (!state.recoveryMode) showRecoveryView(null);
 }
 
 async function ensureGuestProfile(displayName = "") {
@@ -449,7 +561,35 @@ async function loadAdminTab(tab) {
   setLoading(container, `Loading ${tab}…`);
   try {
     if (tab === "bookings") {
-      state.adminData.bookings = await request("/hotels/bookings");
+      const [bookings, hotelPage, userPage] = await Promise.all([
+        request("/hotels/bookings", { cache: "no-store" }),
+        request("/hotels/paged?page=0&size=100&sort=name,asc").catch(() => ({ content: [] })),
+        request("/users/paged?page=0&size=100&sort=name,asc").catch(() => ({ content: [] }))
+      ]);
+      state.adminData.bookings = bookings || [];
+      state.adminData.hotels = hotelPage.content || [];
+      state.adminData.users = userPage.content || [];
+      const knownUserIds = new Set(state.adminData.users.map((user) => String(user.userId)));
+      const missingUserIds = [...new Set(state.adminData.bookings
+        .map((booking) => String(booking.userId)))]
+        .filter((userId) => !knownUserIds.has(userId));
+      const additionalUsers = await Promise.all(missingUserIds.map(async (userId) => {
+        try {
+          return await request(`/users/${encodeURIComponent(userId)}`);
+        } catch {
+          return null;
+        }
+      }));
+      state.adminData.users.push(...additionalUsers.filter(Boolean));
+      const hotelIds = [...new Set(state.adminData.bookings.map((booking) => String(booking.hotelId)))];
+      const roomTypeEntries = await Promise.all(hotelIds.map(async (hotelId) => {
+        try {
+          return [hotelId, await request(`/hotels/${encodeURIComponent(hotelId)}/rooms`) || []];
+        } catch {
+          return [hotelId, []];
+        }
+      }));
+      state.adminData.roomTypesByHotel = Object.fromEntries(roomTypeEntries);
     } else if (tab === "occupancy") {
       const [dashboard, hotelPage] = await Promise.all([
         request("/hotels/bookings/occupancy"),
@@ -461,7 +601,9 @@ async function loadAdminTab(tab) {
       const path = tab === "hotels" ? "/hotels/paged" : tab === "ratings" ? "/ratings/paged" : "/users/paged";
       const sort = tab === "hotels" ? "name,asc" : tab === "ratings" ? "ratingId,desc" : "name,asc";
       const result = await request(`${path}?page=0&size=100&sort=${encodeURIComponent(sort)}`);
-      state.adminData[tab] = result.content || [];
+      state.adminData[tab] = tab === "ratings"
+        ? await addRatingReviewerNames(result.content || [])
+        : result.content || [];
     }
     renderAdminTab();
   } catch (error) {
@@ -479,10 +621,17 @@ function renderAdminTab() {
       <article><span>Arrivals today</span><strong>${dashboard?.arrivalsToday ?? 0}</strong></article>
       <article><span>Departures today</span><strong>${dashboard?.departuresToday ?? 0}</strong></article>
       <article><span>Currently occupied</span><strong>${dashboard?.occupiedRooms ?? 0}</strong></article>
-    </div><div class="admin-toolbar"><p>Physical room inventory for <strong>${escapeHtml(dashboard?.date || "")}</strong></p></div>
-      ${rooms.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Status</th><th>Hotel</th><th>Room type</th><th>Room number</th></tr></thead><tbody>${rooms.map((room) => {
+    </div><div class="admin-toolbar"><p>Physical room inventory for <strong>${escapeHtml(dashboard?.date || "")}</strong>. Checkout sends rooms to cleaning; mark them available after housekeeping.</p></div>
+      ${rooms.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Status</th><th>Hotel</th><th>Room type</th><th>Room number</th><th>Housekeeping / maintenance</th></tr></thead><tbody>${rooms.map((room) => {
         const hotel = findById(state.adminData.hotels, room.hotelId, "id");
-        return `<tr><td><span class="status-pill status-${escapeHtml(room.status.toLowerCase())}">${escapeHtml(room.status)}</span></td><td>${escapeHtml(hotel?.name || room.hotelId)}</td><td>${escapeHtml(room.roomTypeName)}</td><td class="table-primary">${escapeHtml(room.roomNumber)}</td></tr>`;
+        const statusActions = room.status === "AVAILABLE"
+          ? `<button class="mini-action" data-action="room-status" data-status="CLEANING" data-id="${escapeHtml(room.roomId)}">Start cleaning</button><button class="mini-action" data-action="room-status" data-status="MAINTENANCE" data-id="${escapeHtml(room.roomId)}">Maintenance</button>`
+          : room.status === "CLEANING"
+            ? `<button class="mini-action" data-action="room-status" data-status="AVAILABLE" data-id="${escapeHtml(room.roomId)}">Mark clean</button><button class="mini-action" data-action="room-status" data-status="MAINTENANCE" data-id="${escapeHtml(room.roomId)}">Maintenance</button>`
+            : room.status === "MAINTENANCE"
+              ? `<button class="mini-action" data-action="room-status" data-status="CLEANING" data-id="${escapeHtml(room.roomId)}">Repairs complete</button>`
+              : "—";
+        return `<tr><td><span class="status-pill status-${escapeHtml(room.status.toLowerCase())}">${escapeHtml(room.status)}</span></td><td>${escapeHtml(hotel?.name || room.hotelId)}</td><td>${escapeHtml(room.roomTypeName)}</td><td class="table-primary">${escapeHtml(room.roomNumber)}</td><td class="table-actions">${statusActions}</td></tr>`;
       }).join("")}</tbody></table></div>` : `<div class="admin-empty">No physical rooms configured yet. Add room inventory from a hotel's details.</div>`}`;
     return;
   }
@@ -510,7 +659,7 @@ function renderHotelRows(rows) {
 }
 
 function renderRatingRows(rows) {
-  return rows.map((rating) => `<tr><td><span class="rating-pill">${escapeHtml(rating.rating)}/5 ★</span></td><td class="table-id">${escapeHtml(rating.userId)}</td><td class="table-id">${escapeHtml(rating.hotelId)}</td><td class="table-truncate">${escapeHtml(rating.feedback || "—")}</td><td class="table-actions"><button class="mini-action" data-action="edit-rating" data-id="${escapeHtml(rating.ratingId)}">Edit</button><button class="mini-action danger-text" data-action="delete-rating" data-id="${escapeHtml(rating.ratingId)}">Delete</button></td></tr>`).join("");
+  return rows.map((rating) => `<tr><td><span class="rating-pill">${escapeHtml(rating.rating)}/5 ★</span></td><td>${escapeHtml(rating.reviewerName || "Guest")}<br><small class="table-id">${escapeHtml(rating.userId)}</small></td><td class="table-id">${escapeHtml(rating.hotelId)}</td><td class="table-truncate">${escapeHtml(rating.feedback || "—")}</td><td class="table-actions"><button class="mini-action" data-action="edit-rating" data-id="${escapeHtml(rating.ratingId)}">Edit</button><button class="mini-action danger-text" data-action="delete-rating" data-id="${escapeHtml(rating.ratingId)}">Delete</button></td></tr>`).join("");
 }
 
 function renderUserRows(rows) {
@@ -520,7 +669,9 @@ function renderUserRows(rows) {
 function renderBookingRows(rows) {
   return rows.map((booking) => {
     const hotel = findById(state.adminData.hotels, booking.hotelId, "id");
-    const roomType = state.roomTypes.find((room) => room.id === booking.roomTypeId);
+    const roomTypes = state.adminData.roomTypesByHotel[String(booking.hotelId)] || [];
+    const roomType = findById(roomTypes, booking.roomTypeId, "id");
+    const account = findById(state.adminData.users, booking.userId, "userId");
     const today = localDateString(new Date());
     const canCheckIn = booking.status === "CONFIRMED" && booking.checkIn <= today && booking.checkOut > today;
     const canCancelConfirmed = booking.status === "CONFIRMED" && booking.checkIn > today;
@@ -538,7 +689,12 @@ function renderBookingRows(rows) {
     }
     const assignedRooms = booking.assignedRoomNumbers?.length
       ? `<br><span class="muted">Room${booking.assignedRoomNumbers.length === 1 ? "" : "s"} ${booking.assignedRoomNumbers.map(escapeHtml).join(", ")}</span>` : "";
-    return `<tr><td><span class="status-pill status-${escapeHtml(booking.status.toLowerCase())}">${escapeHtml(booking.status)}</span>${assignedRooms}</td><td>${escapeHtml(hotel?.name || booking.hotelId)}</td><td>${escapeHtml(roomType?.name || booking.roomTypeId)}</td><td>${escapeHtml(booking.checkIn)} → ${escapeHtml(booking.checkOut)}</td><td>${booking.guests} guest${booking.guests === 1 ? "" : "s"} · ${booking.rooms} room${booking.rooms === 1 ? "" : "s"}</td><td class="table-id">${escapeHtml(booking.userId)}</td><td class="table-actions">${actions}</td></tr>`;
+    const emailStatus = booking.emailNotificationStatus || (booking.guestEmail ? "PENDING" : "NO_EMAIL");
+    const emailLabel = emailStatus === "SENT" ? "Email sent"
+      : emailStatus === "FAILED" ? "Email failed"
+        : emailStatus === "DISABLED" ? "Email disabled"
+          : emailStatus === "NO_EMAIL" ? "No email" : "Email pending";
+    return `<tr><td><span class="status-pill status-${escapeHtml(booking.status.toLowerCase())}">${escapeHtml(booking.status)}</span>${assignedRooms}</td><td>${escapeHtml(hotel?.name || booking.hotelId)}</td><td>${escapeHtml(roomType?.name || "Unknown room type")}</td><td>${escapeHtml(booking.checkIn)} → ${escapeHtml(booking.checkOut)}</td><td>${booking.guests} guest${booking.guests === 1 ? "" : "s"} · ${booking.rooms} room${booking.rooms === 1 ? "" : "s"}<br><span class="email-status email-${escapeHtml(emailStatus.toLowerCase())}">${escapeHtml(emailLabel)}</span></td><td>${escapeHtml(account?.name || account?.email || "Unknown account")}<br><small class="table-id">${escapeHtml(booking.guestEmail || "No saved email")}</small></td><td class="table-actions">${actions}</td></tr>`;
   }).join("");
 }
 
@@ -634,7 +790,12 @@ async function loadMyBookings() {
         const room = state.roomTypes.find((item) => item.id === booking.roomTypeId);
         const canCancel = booking.status !== "CANCELLED" && booking.checkIn > localDateString(new Date());
         const assignedRooms = booking.assignedRoomNumbers?.length ? `<p>Assigned room${booking.assignedRoomNumbers.length === 1 ? "" : "s"}: ${booking.assignedRoomNumbers.map(escapeHtml).join(", ")}</p>` : "";
-        return `<article class="booking-card"><div class="booking-card-heading"><span class="eyebrow">${escapeHtml(hotel?.location || "YOUR STAY")}</span><span class="status-pill status-${escapeHtml(booking.status.toLowerCase())}">${escapeHtml(booking.status)}</span></div><h3>${escapeHtml(hotel?.name || "Hotel reservation")}</h3><p>${escapeHtml(room?.name || "Room")} · ${booking.guests} guest${booking.guests === 1 ? "" : "s"} · ${booking.rooms} room${booking.rooms === 1 ? "" : "s"}</p>${assignedRooms}<div class="booking-date-row"><span>CHECK IN <strong>${escapeHtml(booking.checkIn)}</strong></span><span>CHECK OUT <strong>${escapeHtml(booking.checkOut)}</strong></span><span>RATE / ROOM / NIGHT <strong>${escapeHtml(booking.pricePerNight)}</strong></span></div>${canCancel ? `<button class="mini-action danger-text" data-action="cancel-booking" data-id="${escapeHtml(booking.id)}">Cancel reservation</button>` : ""}</article>`;
+        const emailStatus = booking.emailNotificationStatus;
+        const emailLabel = emailStatus === "SENT" ? "Email notification sent"
+          : emailStatus === "FAILED" ? "Email notification failed"
+            : emailStatus === "DISABLED" ? "Email notifications disabled"
+              : emailStatus === "NO_EMAIL" ? "No email saved" : "Email notification pending";
+        return `<article class="booking-card"><div class="booking-card-heading"><span class="eyebrow">${escapeHtml(hotel?.location || "YOUR STAY")}</span><span class="status-pill status-${escapeHtml(booking.status.toLowerCase())}">${escapeHtml(booking.status)}</span></div><h3>${escapeHtml(hotel?.name || "Hotel reservation")}</h3><p>${escapeHtml(room?.name || "Room")} · ${booking.guests} guest${booking.guests === 1 ? "" : "s"} · ${booking.rooms} room${booking.rooms === 1 ? "" : "s"}</p>${assignedRooms}<p class="email-status email-${escapeHtml((emailStatus || "pending").toLowerCase())}">${escapeHtml(emailLabel)}</p><div class="booking-date-row"><span>CHECK IN <strong>${escapeHtml(booking.checkIn)}</strong></span><span>CHECK OUT <strong>${escapeHtml(booking.checkOut)}</strong></span><span>RATE / ROOM / NIGHT <strong>${escapeHtml(booking.pricePerNight)}</strong></span></div>${canCancel ? `<button class="mini-action danger-text" data-action="cancel-booking" data-id="${escapeHtml(booking.id)}">Cancel reservation</button>` : ""}</article>`;
       }).join("")}</div>` : `<div class="empty-ratings">No reservations yet. Find a hotel and check room availability to get started.</div>`}`;
   } catch (error) {
     section.innerHTML = `<div class="notice notice-error">${escapeHtml(error.message)}</div>`;
@@ -647,8 +808,7 @@ async function changeBookingStatus(bookingId, status) {
       method: "PUT",
       body: JSON.stringify({ status })
     });
-    showNotice(`Booking ${status.toLowerCase()}.`, "success");
-    await Promise.all([loadAdminTab("bookings"), loadHotels(state.hotelPage)]);
+    reloadAfterBookingChange();
   } catch (error) {
     showNotice(error.message, "error");
   }
@@ -658,11 +818,19 @@ async function cancelBooking(bookingId) {
   if (!window.confirm("Cancel this reservation? The rooms will become available again.")) return;
   try {
     await request(`/hotels/bookings/${encodeURIComponent(bookingId)}`, { method: "DELETE" });
-    showNotice("Reservation cancelled.", "success");
-    await loadMyBookings();
+    reloadAfterBookingChange();
   } catch (error) {
     showNotice(error.message, "error");
   }
+}
+
+function reloadAfterBookingChange() {
+  const view = !$("#my-bookings").hidden ? "my-bookings"
+    : isAdmin() ? state.adminTab : "";
+  if (view) sessionStorage.setItem(BOOKING_RELOAD_VIEW_KEY, view);
+  const url = new URL(window.location.href);
+  url.searchParams.set(BOOKING_REFRESH_PARAM, String(Date.now()));
+  window.location.assign(url.href);
 }
 
 function openRoomForm(roomTypeId = null) {
@@ -902,6 +1070,13 @@ document.addEventListener("click", async (event) => {
     case "admin-login":
       openAuth("admin");
       break;
+    case "forgot-password":
+      openForgotPassword();
+      break;
+    case "recovery-back":
+      showRecoveryView(null);
+      renderAuthMode();
+      break;
     case "logout":
       logout();
       break;
@@ -969,6 +1144,9 @@ document.addEventListener("click", async (event) => {
     case "booking-assign-rooms":
       await assignBookingRooms(id);
       break;
+    case "room-status":
+      await updateRoomUnitStatus(id, actionElement.dataset.status);
+      break;
     case "cancel-booking":
       await cancelBooking(id);
       break;
@@ -984,6 +1162,8 @@ document.addEventListener("click", async (event) => {
 });
 
 $("#auth-form").addEventListener("submit", submitAuth);
+$("#forgot-password-form").addEventListener("submit", submitForgotPassword);
+$("#reset-password-form").addEventListener("submit", submitResetPassword);
 $("#hotel-form").addEventListener("submit", submitHotel);
 $("#rating-form").addEventListener("submit", submitRating);
 $("#user-form").addEventListener("submit", submitUser);
@@ -1030,14 +1210,37 @@ function initialize() {
   $("#year").textContent = new Date().getFullYear();
   renderTopbar();
   loadHotels();
+  const currentUrl = new URL(window.location.href);
+  if (currentUrl.searchParams.has(BOOKING_REFRESH_PARAM)) {
+    currentUrl.searchParams.delete(BOOKING_REFRESH_PARAM);
+    window.history.replaceState(null, "", `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
+  }
+  const bookingReloadView = sessionStorage.getItem(BOOKING_RELOAD_VIEW_KEY);
+  sessionStorage.removeItem(BOOKING_RELOAD_VIEW_KEY);
   if (isAdmin()) {
     $("#admin-panel").hidden = false;
-    loadAdminTab("hotels");
+    const adminTabs = ["hotels", "ratings", "users", "bookings", "occupancy"];
+    loadAdminTab(adminTabs.includes(bookingReloadView) ? bookingReloadView : "hotels");
   } else if (roleList().includes("USER")) {
-    ensureGuestProfile().catch((error) => {
-      showNotice(`Your account is signed in, but your guest profile could not be added to the user list: ${error.message}.`, "error");
-    });
+    if (bookingReloadView === "my-bookings") {
+      loadMyBookings();
+    } else {
+      ensureGuestProfile().catch((error) => {
+        showNotice(`Your account is signed in, but your guest profile could not be added to the user list: ${error.message}.`, "error");
+      });
+    }
+  }
+  const resetUrl = new URL(window.location.href);
+  const resetToken = resetUrl.searchParams.get("resetToken");
+  if (resetToken) {
+    resetUrl.searchParams.delete("resetToken");
+    window.history.replaceState(null, "", `${resetUrl.pathname}${resetUrl.search}${resetUrl.hash}`);
+    $("#reset-password-form [name=token]").value = resetToken;
+    $("#reset-password-error").textContent = "";
+    $("#reset-password-error").hidden = true;
+    state.authMode = "login";
+    showRecoveryView("reset");
+    $("#auth-dialog").showModal();
   }
 }
-
 initialize();

@@ -8,6 +8,7 @@ import com.wasim.hotel.entities.RoomType;
 import com.wasim.hotel.exceptions.BookingConflictException;
 import com.wasim.hotel.exceptions.InvalidBookingException;
 import com.wasim.hotel.exceptions.ResourceNotFoundException;
+import com.wasim.hotel.events.BookingStatusChangedEvent;
 import com.wasim.hotel.payload.AvailabilityResponse;
 import com.wasim.hotel.payload.BookingRequest;
 import com.wasim.hotel.payload.OccupancyDashboardResponse;
@@ -17,6 +18,7 @@ import com.wasim.hotel.repositories.HotelBookingRepository;
 import com.wasim.hotel.repositories.HotelRepository;
 import com.wasim.hotel.repositories.HotelRoomRepository;
 import com.wasim.hotel.repositories.RoomTypeRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,15 +45,18 @@ public class RoomBookingService {
     private final HotelBookingRepository bookingRepository;
     private final HotelRepository hotelRepository;
     private final HotelRoomRepository hotelRoomRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     public RoomBookingService(RoomTypeRepository roomTypeRepository,
                               HotelBookingRepository bookingRepository,
                               HotelRepository hotelRepository,
-                              HotelRoomRepository hotelRoomRepository) {
+                              HotelRoomRepository hotelRoomRepository,
+                              ApplicationEventPublisher eventPublisher) {
         this.roomTypeRepository = roomTypeRepository;
         this.bookingRepository = bookingRepository;
         this.hotelRepository = hotelRepository;
         this.hotelRoomRepository = hotelRoomRepository;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -122,7 +127,15 @@ public class RoomBookingService {
 
     @Transactional
     public HotelBooking createBooking(String userId, BookingRequest request) {
+        return createBooking(userId, null, request);
+    }
+
+    @Transactional
+    public HotelBooking createBooking(String userId, String guestEmail, BookingRequest request) {
         validateDates(request.checkIn(), request.checkOut());
+        if (request.guests() < 1 || request.rooms() < 1) {
+            throw new InvalidBookingException("Guests and rooms must be at least one");
+        }
         RoomType roomType = roomTypeRepository.findByIdForUpdate(request.roomTypeId())
                 .orElseThrow(() -> new ResourceNotFoundException("Room type not found: " + request.roomTypeId()));
         if (request.guests() > roomType.getMaxGuests() * request.rooms()) {
@@ -130,14 +143,16 @@ public class RoomBookingService {
         }
         long reserved = bookingRepository.countReservedRooms(
                 roomType.getId(), request.checkIn(), request.checkOut(), RESERVING_STATUSES);
-        int available = roomType.getTotalRooms() - Math.toIntExact(reserved);
+        int available = availableRoomCount(roomType, reserved);
         if (request.rooms() > available) {
             throw new BookingConflictException("Only " + Math.max(available, 0) + " room(s) are available for those dates");
         }
-        return bookingRepository.save(new HotelBooking(
+        HotelBooking booking = new HotelBooking(
                 UUID.randomUUID().toString(), roomType.getId(), roomType.getHotelId(),
                 userId, request.checkIn(), request.checkOut(), request.guests(), request.rooms(),
-                roomType.getPricePerNight(), BookingStatus.PENDING, Instant.now()));
+                roomType.getPricePerNight(), BookingStatus.PENDING, Instant.now());
+        booking.setGuestEmail(guestEmail);
+        return bookingRepository.save(booking);
     }
 
     @Transactional(readOnly = true)
@@ -173,8 +188,13 @@ public class RoomBookingService {
         if (status == BookingStatus.CONFIRMED) {
             assignRoomsToBooking(booking);
         }
+        if (status == BookingStatus.CANCELLED) {
+            booking.setAssignedRoomNumbers(List.of());
+        }
         booking.setStatus(status);
-        return bookingRepository.save(booking);
+        bookingRepository.save(booking);
+        publishBookingStatusEvent(booking);
+        return booking;
     }
 
     @Transactional
@@ -205,8 +225,10 @@ public class RoomBookingService {
         if (!booking.getCheckIn().isAfter(LocalDate.now())) {
             throw new BookingConflictException("Bookings cannot be cancelled on or after check-in");
         }
+        booking.setAssignedRoomNumbers(List.of());
         booking.setStatus(BookingStatus.CANCELLED);
         bookingRepository.save(booking);
+        publishBookingStatusEvent(booking);
     }
 
     @Transactional
@@ -236,7 +258,9 @@ public class RoomBookingService {
         }
         booking.setStatus(BookingStatus.CHECKED_IN);
         booking.setCheckedInAt(Instant.now());
-        return bookingRepository.save(booking);
+        bookingRepository.save(booking);
+        publishBookingStatusEvent(booking);
+        return booking;
     }
 
     @Transactional
@@ -254,10 +278,45 @@ public class RoomBookingService {
         Set<String> assigned = new HashSet<>(booking.getAssignedRoomNumbers());
         rooms.stream()
                 .filter(room -> assigned.contains(room.getRoomNumber()))
-                .forEach(room -> room.setStatus(RoomUnitStatus.AVAILABLE));
+                .forEach(room -> room.setStatus(RoomUnitStatus.CLEANING));
         booking.setStatus(BookingStatus.CHECKED_OUT);
         booking.setCheckedOutAt(Instant.now());
         return bookingRepository.save(booking);
+    }
+
+    @Transactional
+    public HotelRoom changeRoomUnitStatus(String roomId, RoomUnitStatus requestedStatus) {
+        HotelRoom existing = hotelRoomRepository.findById(roomId)
+                .orElseThrow(() -> new ResourceNotFoundException("Physical room not found: " + roomId));
+        roomTypeRepository.findByIdForUpdate(existing.getRoomTypeId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Room type not found: " + existing.getRoomTypeId()));
+        HotelRoom room = hotelRoomRepository.findByIdForUpdate(roomId)
+                .orElseThrow(() -> new ResourceNotFoundException("Physical room not found: " + roomId));
+        if (requestedStatus == RoomUnitStatus.OCCUPIED) {
+            throw new InvalidBookingException("Occupied status is managed by guest check-in");
+        }
+        if (room.getStatus() == RoomUnitStatus.OCCUPIED) {
+            throw new BookingConflictException("An occupied room cannot be put into housekeeping or maintenance");
+        }
+        if (requestedStatus == RoomUnitStatus.AVAILABLE
+                && room.getStatus() != RoomUnitStatus.CLEANING) {
+            throw new BookingConflictException("Only rooms in cleaning can be marked available");
+        }
+        if (requestedStatus == RoomUnitStatus.MAINTENANCE
+                && room.getStatus() == RoomUnitStatus.MAINTENANCE) {
+            throw new BookingConflictException("This room is already under maintenance");
+        }
+        if (requestedStatus == RoomUnitStatus.CLEANING
+                && room.getStatus() == RoomUnitStatus.CLEANING) {
+            throw new BookingConflictException("This room is already in cleaning");
+        }
+        if (requestedStatus != RoomUnitStatus.AVAILABLE
+                && hasUpcomingAssignment(room.getRoomTypeId(), room.getRoomNumber())) {
+            throw new BookingConflictException("A room assigned to an upcoming stay cannot be taken out of service");
+        }
+        room.setStatus(requestedStatus);
+        return hotelRoomRepository.save(room);
     }
 
     @Transactional(readOnly = true)
@@ -287,8 +346,24 @@ public class RoomBookingService {
         return new AvailabilityResponse(
                 roomType.getId(), roomType.getHotelId(), roomType.getName(), roomType.getDescription(),
                 roomType.getMaxGuests(), roomType.getTotalRooms(),
-                Math.max(0, roomType.getTotalRooms() - reserved), reserved,
+                Math.max(0, Math.min(availableRoomCount(roomType, reserved),
+                        roomType.getTotalRooms() - reserved)), reserved,
                 roomType.getPricePerNight(), checkIn, checkOut);
+    }
+
+    private int availableRoomCount(RoomType roomType, long reserved) {
+        int serviceablePhysicalRooms = hotelRoomRepository
+                .findByRoomTypeIdAndStatusOrderByRoomNumberDesc(roomType.getId(), RoomUnitStatus.AVAILABLE)
+                .size();
+        return Math.max(0, Math.min(serviceablePhysicalRooms,
+                roomType.getTotalRooms() - Math.toIntExact(reserved)));
+    }
+
+    private boolean hasUpcomingAssignment(String roomTypeId, String roomNumber) {
+        LocalDate today = LocalDate.now();
+        return bookingRepository.findByRoomTypeIdAndStatusIn(roomTypeId, ASSIGNED_STATUSES).stream()
+                .anyMatch(booking -> booking.getCheckOut().isAfter(today)
+                        && booking.getAssignedRoomNumbers().contains(roomNumber));
     }
 
     private void assignRoomsToBooking(HotelBooking booking) {
@@ -305,6 +380,7 @@ public class RoomBookingService {
         }
         List<HotelRoom> availableRooms = hotelRoomRepository
                 .findByRoomTypeIdOrderByRoomNumberAsc(booking.getRoomTypeId()).stream()
+                .filter(room -> room.getStatus() == RoomUnitStatus.AVAILABLE)
                 .filter(room -> !assigned.contains(room.getRoomNumber()))
                 .toList();
         if (availableRooms.size() - legacyUnassignedRooms < booking.getRooms()) {
@@ -319,6 +395,17 @@ public class RoomBookingService {
     private HotelBooking findBookingForUpdate(String bookingId) {
         return bookingRepository.findByIdForUpdate(bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found: " + bookingId));
+    }
+
+    private void publishBookingStatusEvent(HotelBooking booking) {
+        if (booking.getStatus() == BookingStatus.CONFIRMED
+                || booking.getStatus() == BookingStatus.CANCELLED
+                || booking.getStatus() == BookingStatus.CHECKED_IN) {
+            eventPublisher.publishEvent(new BookingStatusChangedEvent(
+                    booking.getId(), booking.getGuestEmail(), booking.getHotelId(), booking.getRoomTypeId(),
+                    booking.getCheckIn(), booking.getCheckOut(), booking.getGuests(), booking.getRooms(),
+                    booking.getPricePerNight(), booking.getAssignedRoomNumbers(), booking.getStatus()));
+        }
     }
 
     private void resizePhysicalInventory(RoomType roomType, int previousSize, int newSize) {

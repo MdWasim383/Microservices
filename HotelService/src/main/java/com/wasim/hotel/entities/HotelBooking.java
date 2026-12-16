@@ -34,6 +34,16 @@ public class HotelBooking {
     @Column(name = "user_id", nullable = false, length = 36)
     private String userId;
 
+    @Column(name = "guest_email", length = 255)
+    private String guestEmail;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "email_notification_status", length = 20)
+    private EmailNotificationStatus emailNotificationStatus;
+
+    @Column(name = "email_notification_sent_at")
+    private Instant emailNotificationSentAt;
+
     @Column(name = "check_in", nullable = false)
     private LocalDate checkIn;
 
@@ -90,6 +100,9 @@ public class HotelBooking {
     public String getRoomTypeId() { return roomTypeId; }
     public String getHotelId() { return hotelId; }
     public String getUserId() { return userId; }
+    public String getGuestEmail() { return guestEmail; }
+    public EmailNotificationStatus getEmailNotificationStatus() { return emailNotificationStatus; }
+    public Instant getEmailNotificationSentAt() { return emailNotificationSentAt; }
     public LocalDate getCheckIn() { return checkIn; }
     public LocalDate getCheckOut() { return checkOut; }
     public int getGuests() { return guests; }
@@ -101,6 +114,13 @@ public class HotelBooking {
     public Instant getCheckedOutAt() { return checkedOutAt; }
     public List<String> getAssignedRoomNumbers() { return List.copyOf(assignedRoomNumbers); }
     public void setStatus(BookingStatus status) { this.status = status; }
+    public void setGuestEmail(String guestEmail) { this.guestEmail = guestEmail; }
+    public void setEmailNotificationStatus(EmailNotificationStatus emailNotificationStatus) {
+        this.emailNotificationStatus = emailNotificationStatus;
+    }
+    public void setEmailNotificationSentAt(Instant emailNotificationSentAt) {
+        this.emailNotificationSentAt = emailNotificationSentAt;
+    }
     public void setCheckedInAt(Instant checkedInAt) { this.checkedInAt = checkedInAt; }
     public void setCheckedOutAt(Instant checkedOutAt) { this.checkedOutAt = checkedOutAt; }
     public void setAssignedRoomNumbers(List<String> assignedRoomNumbers) {

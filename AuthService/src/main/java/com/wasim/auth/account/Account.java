@@ -94,4 +94,10 @@ public class Account {
         failedLoginAttempts = 0;
         lockedUntil = null;
     }
+
+    public void resetPassword(String passwordHash) {
+        this.passwordHash = passwordHash;
+        this.failedLoginAttempts = 0;
+        this.lockedUntil = null;
+    }
 }

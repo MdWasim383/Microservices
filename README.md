@@ -175,9 +175,21 @@ mvn -pl AuthService spring-boot:run
 
 Configure database credentials using the corresponding environment variables.
 
+<<<<<<< HEAD
 The administrator password must contain 12–72 UTF-8 bytes.
 
 The bootstrap process creates an ADMIN account only if the configured email is not already registered. If the email already belongs to a USER, use another unused email address.
+=======
+Password recovery uses one-time email links. Configure SMTP for AuthService and set `PASSWORD_RESET_MAIL_ENABLED=true`; until enabled, the frontend reports that recovery is unavailable. For example, set `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_SMTP_AUTH`, `MAIL_SMTP_STARTTLS`, and `MAIL_FROM` to match your SMTP provider, and set `FRONTEND_URL` to the frontend origin (default `http://localhost:5173`). Optional `PASSWORD_RESET_EXPIRY_SECONDS` and `PASSWORD_RESET_COOLDOWN_SECONDS` default to 1800 and 60. Never commit SMTP credentials.
+
+HotelService can email guests after a booking is confirmed or cancelled, and after check-in. Set `BOOKING_EMAIL_NOTIFICATIONS_ENABLED=true` and configure the same SMTP variables for HotelService; notifications are disabled by default. Guest email addresses are snapshotted from the authenticated account when a booking is created. Existing bookings without a saved guest email will not receive these messages. Delivery happens after the booking transaction commits, so email errors do not undo a booking. The latest notification state is stored as `PENDING`, `SENT`, `FAILED`, `DISABLED`, or `NO_EMAIL` and shown in My trips and the administrator Bookings table.
+
+After a guest registers or signs in through the frontend, the frontend creates their User Service profile using the authenticated account ID. The profile is then visible in the administrator's Users tab and the same account ID is used for guest ratings and reservations. Existing accounts without a profile are provisioned the next time they sign in.
+
+Guest ratings display the reviewer's profile name. The public `GET /users/{userId}/display-name` endpoint returns only the account ID and display name for rating attribution; full user profiles remain administrator-only.
+
+Use `POST /auth/register` or `POST /auth/login` through the gateway with JSON `{ "email": "name@example.com", "password": "a-long-password" }`. Include the returned token on protected routes as `Authorization: Bearer <accessToken>`. Access tokens expire after 15 minutes. Hotel and rating reads are public; all user routes and all write operations require the `ADMIN` role. `GET /auth/me` returns the authenticated account.
+>>>>>>> develop
 
 **Important Security Notes**
 
@@ -196,11 +208,27 @@ After a guest registers or signs in through the frontend:
 4. The profile becomes visible in the administrator's Users tab.
 5. The same account ID is used for ratings and reservations.
 
+<<<<<<< HEAD
 Existing accounts without a user profile are provisioned the next time they sign in.
+=======
+- Administrators create room types with guest capacity, room count, and nightly price using `POST /hotels/{hotelId}/rooms`; public clients can list them with `GET /hotels/{hotelId}/rooms`.
+- `GET /hotels/{hotelId}/rooms/availability?checkIn=YYYY-MM-DD&checkOut=YYYY-MM-DD&guests=2` returns available and reserved rooms for each matching room type.
+- Signed-in accounts request a reservation with `POST /hotels/bookings` and `{ "roomTypeId": "...", "checkIn": "YYYY-MM-DD", "checkOut": "YYYY-MM-DD", "guests": 2, "rooms": 1 }`.
+- Pending, confirmed, and checked-in reservations hold inventory. Guests can see their reservations with `GET /hotels/bookings/mine` and cancel before check-in with `DELETE /hotels/bookings/{bookingId}`. Administrators can list all bookings, confirm pending bookings, and cancel pending or confirmed bookings using `PUT /hotels/bookings/{bookingId}/status` with `{ "status": "CONFIRMED" }` or `{ "status": "CANCELLED" }`. Confirmation assigns numbered physical rooms for the reserved dates.
+- Administrators use `POST /hotels/bookings/{bookingId}/check-in` during the booked stay and `POST /hotels/bookings/{bookingId}/check-out` on or after the check-out date. These transition confirmed bookings to `CHECKED_IN` and then `CHECKED_OUT`; check-in marks rooms occupied, while checkout moves them to cleaning until housekeeping marks them available. `POST /hotels/bookings/{bookingId}/assign-rooms` assigns unassigned legacy confirmed bookings. Invalid transitions and overlapping room assignments are rejected.
+- `GET /hotels/bookings/occupancy` returns today's arrivals/departures, occupied room count, and physical room inventory/status. The frontend exposes the same data in the administrator's Occupancy tab. Numbered physical rooms are generated from each room type's configured inventory.
+- `PUT /hotels/physical-rooms/{roomId}/status` lets administrators manage housekeeping using `{ "status": "CLEANING" }`, `{ "status": "AVAILABLE" }`, or `{ "status": "MAINTENANCE" }`. Checkout moves occupied rooms to `CLEANING`; staff mark them `AVAILABLE` once clean. Maintenance completion moves rooms to cleaning before they can return to service. Occupied rooms and rooms assigned to upcoming bookings cannot be taken out of service, and non-available rooms are excluded from booking inventory.
+- HotelService migrations V1-V8 create the hotel, inventory, booking, physical-occupancy, guest-email, and email-status schema. V3 backfills numbered rooms for existing inventory; V5 strengthens booking integrity, V6 adds cleaning and maintenance room states, V7 adds the optional guest email snapshot, and V8 tracks the latest notification status. Existing confirmed bookings remain valid; admins can assign their physical rooms from the Bookings tab before check-in.
+- Hotels without configured room types cannot accept bookings. An administrator must open the hotel details in the frontend and add at least one room type before availability can be searched.
+>>>>>>> develop
 
 User routes require ADMIN authorization.
 
+<<<<<<< HEAD
 ## 7. Hotel Management
+=======
+Reservations do not include payment processing. Pending reservations hold aggregate inventory without a physical room; confirming a booking assigns physical rooms for its date range. The occupancy and housekeeping status reflects the check-in/check-out and staff actions; it is not connected to door locks or external property-management systems.
+>>>>>>> develop
 
 HotelService manages hotel information, room types, room inventory, and reservations.
 
