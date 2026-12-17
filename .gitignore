@@ -1,3 +1,51 @@
 
-# Ignore Maven build output
+# ==============================
+# Maven build files
+# ==============================
 **/target/
+.mvn/wrapper/maven-wrapper.jar
+
+# ==============================
+# IntelliJ IDEA
+# ==============================
+.idea/
+*.iml
+out/
+
+# ==============================
+# Environment variables and secrets
+# ==============================
+.env
+.env.*
+!.env.example
+
+# ==============================
+# Logs
+# ==============================
+*.log
+logs/
+
+# ==============================
+# Java
+# ==============================
+*.class
+
+# ==============================
+# Operating system files
+# ==============================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ==============================
+# Frontend dependencies and builds
+# ==============================
+**/node_modules/
+**/dist/
+**/.vite/
+
+# ==============================
+# Temporary files
+# ==============================
+*.tmp
+*.bak
