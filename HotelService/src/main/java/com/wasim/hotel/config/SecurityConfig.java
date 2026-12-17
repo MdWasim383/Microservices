@@ -56,7 +56,9 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf.disable())
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/hotels/payments/razorpay/webhook").permitAll()
                         .requestMatchers(HttpMethod.GET, "/hotels/bookings/mine").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/hotels/bookings/*/checkout").authenticated()
                         .requestMatchers(HttpMethod.GET, "/hotels/bookings").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/hotels/bookings/occupancy").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/hotels/bookings/*/check-in").hasRole("ADMIN")

@@ -5,7 +5,9 @@ import com.wasim.hotel.entities.HotelBooking;
 import com.wasim.hotel.payload.BookingRequest;
 import com.wasim.hotel.payload.BookingStatusRequest;
 import com.wasim.hotel.payload.OccupancyDashboardResponse;
+import com.wasim.hotel.payload.RazorpayCheckoutOrderResponse;
 import com.wasim.hotel.services.RoomBookingService;
+import com.wasim.hotel.services.RazorpayPaymentService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -27,9 +29,11 @@ import java.util.List;
 public class BookingController {
 
     private final RoomBookingService roomBookingService;
+    private final RazorpayPaymentService razorpayPaymentService;
 
-    public BookingController(RoomBookingService roomBookingService) {
+    public BookingController(RoomBookingService roomBookingService, RazorpayPaymentService razorpayPaymentService) {
         this.roomBookingService = roomBookingService;
+        this.razorpayPaymentService = razorpayPaymentService;
     }
 
     @PostMapping
@@ -56,7 +60,17 @@ public class BookingController {
     @PutMapping("/{bookingId}/status")
     public HotelBooking changeStatus(
             @PathVariable String bookingId, @Valid @RequestBody BookingStatusRequest request) {
+        if (request.status() == BookingStatus.CANCELLED) {
+            razorpayPaymentService.cancelBooking(bookingId, null, true);
+            return roomBookingService.getBooking(bookingId);
+        }
         return roomBookingService.changeStatus(bookingId, request.status());
+    }
+
+    @PostMapping("/{bookingId}/checkout")
+    public RazorpayCheckoutOrderResponse checkout(
+            @AuthenticationPrincipal Jwt jwt, @PathVariable String bookingId) {
+        return razorpayPaymentService.createCheckout(jwt.getSubject(), bookingId);
     }
 
     @PostMapping("/{bookingId}/assign-rooms")
@@ -77,6 +91,6 @@ public class BookingController {
     @DeleteMapping("/{bookingId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void cancel(@AuthenticationPrincipal Jwt jwt, @PathVariable String bookingId) {
-        roomBookingService.cancelMyBooking(jwt.getSubject(), bookingId);
+        razorpayPaymentService.cancelBooking(bookingId, jwt.getSubject(), false);
     }
 }

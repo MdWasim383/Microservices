@@ -54,6 +54,7 @@ const state = {
   selectedHotel: null,
   selectedRatings: [],
   reviewerNameCache: new Map(),
+  razorpayPaymentsEnabled: false,
   selectedRatingCount: 0,
   roomTypes: [],
   availableRoomTypes: null,
@@ -329,6 +330,14 @@ function localDateString(date) {
   return `${year}-${month}-${day}`;
 }
 
+function formatInr(amount) {
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 2
+  }).format(Number(amount) || 0);
+}
+
 function renderRoomTypes() {
   if (!state.roomTypes.length) {
     return `<div class="empty-ratings">No room types have been added to this hotel yet.${isAdmin() ? " Add room inventory to start taking bookings." : ""}</div>`;
@@ -561,11 +570,13 @@ async function loadAdminTab(tab) {
   setLoading(container, `Loading ${tab}…`);
   try {
     if (tab === "bookings") {
-      const [bookings, hotelPage, userPage] = await Promise.all([
+      const [bookings, hotelPage, userPage, paymentConfig] = await Promise.all([
         request("/hotels/bookings", { cache: "no-store" }),
         request("/hotels/paged?page=0&size=100&sort=name,asc").catch(() => ({ content: [] })),
-        request("/users/paged?page=0&size=100&sort=name,asc").catch(() => ({ content: [] }))
+        request("/users/paged?page=0&size=100&sort=name,asc").catch(() => ({ content: [] })),
+        request("/hotels/payments/razorpay/config")
       ]);
+      state.razorpayPaymentsEnabled = paymentConfig.enabled === true;
       state.adminData.bookings = bookings || [];
       state.adminData.hotels = hotelPage.content || [];
       state.adminData.users = userPage.content || [];
@@ -673,11 +684,15 @@ function renderBookingRows(rows) {
     const roomType = findById(roomTypes, booking.roomTypeId, "id");
     const account = findById(state.adminData.users, booking.userId, "userId");
     const today = localDateString(new Date());
+    const paymentStatus = booking.paymentStatus || "UNPAID";
     const canCheckIn = booking.status === "CONFIRMED" && booking.checkIn <= today && booking.checkOut > today;
     const canCancelConfirmed = booking.status === "CONFIRMED" && booking.checkIn > today;
     let actions = "—";
     if (booking.status === "PENDING") {
-      actions = `<button class="mini-action" data-action="booking-status" data-status="CONFIRMED" data-id="${escapeHtml(booking.id)}">Confirm</button><button class="mini-action danger-text" data-action="booking-status" data-status="CANCELLED" data-id="${escapeHtml(booking.id)}">Cancel</button>`;
+      const confirmAction = state.razorpayPaymentsEnabled && paymentStatus !== "PAID"
+        ? `<span class="muted">Awaiting payment</span>`
+        : `<button class="mini-action" data-action="booking-status" data-status="CONFIRMED" data-id="${escapeHtml(booking.id)}">Confirm</button>`;
+      actions = `${confirmAction}<button class="mini-action danger-text" data-action="booking-status" data-status="CANCELLED" data-id="${escapeHtml(booking.id)}">Cancel</button>`;
     } else if (booking.status === "CONFIRMED") {
       actions = [
         !booking.assignedRoomNumbers?.length ? `<button class="mini-action" data-action="booking-assign-rooms" data-id="${escapeHtml(booking.id)}">Assign rooms</button>` : "",
@@ -694,7 +709,7 @@ function renderBookingRows(rows) {
       : emailStatus === "FAILED" ? "Email failed"
         : emailStatus === "DISABLED" ? "Email disabled"
           : emailStatus === "NO_EMAIL" ? "No email" : "Email pending";
-    return `<tr><td><span class="status-pill status-${escapeHtml(booking.status.toLowerCase())}">${escapeHtml(booking.status)}</span>${assignedRooms}</td><td>${escapeHtml(hotel?.name || booking.hotelId)}</td><td>${escapeHtml(roomType?.name || "Unknown room type")}</td><td>${escapeHtml(booking.checkIn)} → ${escapeHtml(booking.checkOut)}</td><td>${booking.guests} guest${booking.guests === 1 ? "" : "s"} · ${booking.rooms} room${booking.rooms === 1 ? "" : "s"}<br><span class="email-status email-${escapeHtml(emailStatus.toLowerCase())}">${escapeHtml(emailLabel)}</span></td><td>${escapeHtml(account?.name || account?.email || "Unknown account")}<br><small class="table-id">${escapeHtml(booking.guestEmail || "No saved email")}</small></td><td class="table-actions">${actions}</td></tr>`;
+    return `<tr><td><span class="status-pill status-${escapeHtml(booking.status.toLowerCase())}">${escapeHtml(booking.status)}</span>${assignedRooms}</td><td>${escapeHtml(hotel?.name || booking.hotelId)}</td><td>${escapeHtml(roomType?.name || "Unknown room type")}</td><td>${escapeHtml(booking.checkIn)} → ${escapeHtml(booking.checkOut)}</td><td>${booking.guests} guest${booking.guests === 1 ? "" : "s"} · ${booking.rooms} room${booking.rooms === 1 ? "" : "s"}<br><span class="email-status email-${escapeHtml(emailStatus.toLowerCase())}">${escapeHtml(emailLabel)}</span><br><span class="muted">Payment: ${escapeHtml(paymentStatus)}</span></td><td>${escapeHtml(account?.name || account?.email || "Unknown account")}<br><small class="table-id">${escapeHtml(booking.guestEmail || "No saved email")}</small></td><td class="table-actions">${actions}</td></tr>`;
   }).join("");
 }
 
@@ -773,7 +788,7 @@ async function submitBooking(event) {
   }
 }
 
-async function loadMyBookings() {
+async function loadMyBookings({ scroll = true } = {}) {
   const section = $("#my-bookings");
   if (!state.session) {
     openAuth("login");
@@ -781,9 +796,16 @@ async function loadMyBookings() {
   }
   section.hidden = false;
   section.innerHTML = `<div class="detail-loading"><span class="loader"></span>Loading your trips…</div>`;
-  section.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (scroll) section.scrollIntoView({ behavior: "smooth", block: "start" });
   try {
-    const bookings = await request("/hotels/bookings/mine");
+    const [bookings, paymentConfig] = await Promise.all([
+      request("/hotels/bookings/mine"),
+      request("/hotels/payments/razorpay/config").catch((error) => {
+        showNotice(`Payment availability could not be loaded: ${error.message}`, "error");
+        return { enabled: false };
+      })
+    ]);
+    state.razorpayPaymentsEnabled = paymentConfig.enabled === true;
     section.innerHTML = `<div class="section-heading"><div><p class="eyebrow">Your travels</p><h2>Trips &amp; <em>reservations.</em></h2></div><button class="back-link" data-action="close-bookings">Close ×</button></div>
       ${bookings.length ? `<div class="booking-list">${bookings.map((booking) => {
         const hotel = state.hotels.find((item) => item.id === booking.hotelId);
@@ -795,11 +817,71 @@ async function loadMyBookings() {
           : emailStatus === "FAILED" ? "Email notification failed"
             : emailStatus === "DISABLED" ? "Email notifications disabled"
               : emailStatus === "NO_EMAIL" ? "No email saved" : "Email notification pending";
-        return `<article class="booking-card"><div class="booking-card-heading"><span class="eyebrow">${escapeHtml(hotel?.location || "YOUR STAY")}</span><span class="status-pill status-${escapeHtml(booking.status.toLowerCase())}">${escapeHtml(booking.status)}</span></div><h3>${escapeHtml(hotel?.name || "Hotel reservation")}</h3><p>${escapeHtml(room?.name || "Room")} · ${booking.guests} guest${booking.guests === 1 ? "" : "s"} · ${booking.rooms} room${booking.rooms === 1 ? "" : "s"}</p>${assignedRooms}<p class="email-status email-${escapeHtml((emailStatus || "pending").toLowerCase())}">${escapeHtml(emailLabel)}</p><div class="booking-date-row"><span>CHECK IN <strong>${escapeHtml(booking.checkIn)}</strong></span><span>CHECK OUT <strong>${escapeHtml(booking.checkOut)}</strong></span><span>RATE / ROOM / NIGHT <strong>${escapeHtml(booking.pricePerNight)}</strong></span></div>${canCancel ? `<button class="mini-action danger-text" data-action="cancel-booking" data-id="${escapeHtml(booking.id)}">Cancel reservation</button>` : ""}</article>`;
+        const paymentStatus = booking.paymentStatus || "UNPAID";
+        const canPay = state.razorpayPaymentsEnabled && booking.status === "PENDING"
+          && ["UNPAID", "CHECKOUT_PENDING", "FAILED"].includes(paymentStatus);
+        const paymentButton = canPay
+          ? `<button class="button button-dark" data-action="pay-booking" data-id="${escapeHtml(booking.id)}">Pay ${formatInr(booking.totalAmount)} securely</button>`
+          : "";
+        const paymentInfo = `Payment: ${escapeHtml(paymentStatus)} · Total ${escapeHtml(formatInr(booking.totalAmount))}`;
+        return `<article class="booking-card"><div class="booking-card-heading"><span class="eyebrow">${escapeHtml(hotel?.location || "YOUR STAY")}</span><span class="status-pill status-${escapeHtml(booking.status.toLowerCase())}">${escapeHtml(booking.status)}</span></div><h3>${escapeHtml(hotel?.name || "Hotel reservation")}</h3><p>${escapeHtml(room?.name || "Room")} · ${booking.guests} guest${booking.guests === 1 ? "" : "s"} · ${booking.rooms} room${booking.rooms === 1 ? "" : "s"}</p>${assignedRooms}<p class="email-status email-${escapeHtml((emailStatus || "pending").toLowerCase())}">${escapeHtml(emailLabel)}</p><p class="muted">${paymentInfo}</p><div class="booking-date-row"><span>CHECK IN <strong>${escapeHtml(booking.checkIn)}</strong></span><span>CHECK OUT <strong>${escapeHtml(booking.checkOut)}</strong></span><span>RATE / ROOM / NIGHT <strong>${escapeHtml(formatInr(booking.pricePerNight))}</strong></span></div>${paymentButton} ${canCancel ? `<button class="mini-action danger-text" data-action="cancel-booking" data-id="${escapeHtml(booking.id)}">Cancel reservation</button>` : ""}</article>`;
       }).join("")}</div>` : `<div class="empty-ratings">No reservations yet. Find a hotel and check room availability to get started.</div>`}`;
+    return bookings;
   } catch (error) {
     section.innerHTML = `<div class="notice notice-error">${escapeHtml(error.message)}</div>`;
+    return [];
   }
+}
+
+async function startBookingCheckout(bookingId) {
+  try {
+    const checkout = await request(`/hotels/bookings/${encodeURIComponent(bookingId)}/checkout`, {
+      method: "POST"
+    });
+    if (typeof window.Razorpay !== "function") {
+      throw new Error("Razorpay Checkout could not be loaded. Check your connection and try again.");
+    }
+    if (!checkout?.keyId || !checkout?.orderId || !checkout?.amount) {
+      throw new Error("Razorpay did not return complete checkout details.");
+    }
+    const razorpayCheckout = new window.Razorpay({
+      key: checkout.keyId,
+      order_id: checkout.orderId,
+      amount: checkout.amount,
+      currency: checkout.currency,
+      name: checkout.name,
+      description: checkout.description,
+      prefill: checkout.prefillEmail ? { email: checkout.prefillEmail } : {},
+      notes: { booking_id: bookingId },
+      handler: () => {
+        showNotice("Payment submitted. Waiting for secure confirmation…", "info");
+        refreshBookingAfterPayment(bookingId);
+      },
+      modal: {
+        ondismiss: () => loadMyBookings({ scroll: false })
+      }
+    });
+    razorpayCheckout.on("payment.failed", (event) => {
+      showNotice(event.error?.description || "Payment failed. You can retry from My trips.", "error");
+      loadMyBookings({ scroll: false });
+    });
+    razorpayCheckout.open();
+  } catch (error) {
+    showNotice(error.message, "error");
+  }
+}
+
+async function refreshBookingAfterPayment(bookingId) {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const bookings = await loadMyBookings({ scroll: false });
+    const booking = bookings.find((item) => String(item.id) === String(bookingId));
+    if (booking?.paymentStatus === "PAID" || booking?.status === "CONFIRMED") {
+      showNotice("Payment received and booking confirmed.", "success");
+      return;
+    }
+    if (attempt < 9) await new Promise((resolve) => window.setTimeout(resolve, 1500));
+  }
+  showNotice("Payment received. Confirmation is still processing; check My trips again shortly.", "info");
 }
 
 async function changeBookingStatus(bookingId, status) {
@@ -1149,6 +1231,9 @@ document.addEventListener("click", async (event) => {
       break;
     case "cancel-booking":
       await cancelBooking(id);
+      break;
+    case "pay-booking":
+      await startBookingCheckout(id);
       break;
     case "add-user":
       openUserForm();

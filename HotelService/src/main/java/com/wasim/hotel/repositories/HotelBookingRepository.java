@@ -1,7 +1,9 @@
 package com.wasim.hotel.repositories;
 
 import com.wasim.hotel.entities.BookingStatus;
+import com.wasim.hotel.entities.BookingPaymentStatus;
 import com.wasim.hotel.entities.HotelBooking;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -9,6 +11,7 @@ import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
 
 import java.time.LocalDate;
+import java.time.Instant;
 import java.util.List;
 
 public interface HotelBookingRepository extends JpaRepository<HotelBooking, String> {
@@ -35,6 +38,19 @@ public interface HotelBookingRepository extends JpaRepository<HotelBooking, Stri
     List<HotelBooking> findByUserIdOrderByCreatedAtDesc(String userId);
 
     List<HotelBooking> findByRoomTypeIdAndStatusIn(String roomTypeId, List<BookingStatus> statuses);
+
+    @Query("""
+            select booking.id from HotelBooking booking
+            where booking.status = :status
+              and booking.paymentStatus in :paymentStatuses
+              and booking.createdAt <= :createdBefore
+            order by booking.createdAt asc
+            """)
+    List<String> findPendingBookingIdsForExpiry(
+            @Param("status") BookingStatus status,
+            @Param("paymentStatuses") List<BookingPaymentStatus> paymentStatuses,
+            @Param("createdBefore") Instant createdBefore,
+            Pageable pageable);
 
     @Query("""
             select booking from HotelBooking booking

@@ -1,6 +1,7 @@
 package com.wasim.hotel.services;
 
 import com.wasim.hotel.entities.BookingStatus;
+import com.wasim.hotel.entities.BookingPaymentStatus;
 import com.wasim.hotel.entities.HotelRoom;
 import com.wasim.hotel.entities.HotelBooking;
 import com.wasim.hotel.entities.RoomUnitStatus;
@@ -19,6 +20,7 @@ import com.wasim.hotel.repositories.HotelRepository;
 import com.wasim.hotel.repositories.HotelRoomRepository;
 import com.wasim.hotel.repositories.RoomTypeRepository;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,6 +48,12 @@ public class RoomBookingService {
     private final HotelRepository hotelRepository;
     private final HotelRoomRepository hotelRoomRepository;
     private final ApplicationEventPublisher eventPublisher;
+
+    @Value("${hotel.payments.razorpay.enabled:false}")
+    private boolean razorpayPaymentsEnabled;
+
+    @Value("${hotel.booking.pending-expiry-seconds:900}")
+    private long pendingBookingExpirySeconds;
 
     public RoomBookingService(RoomTypeRepository roomTypeRepository,
                               HotelBookingRepository bookingRepository,
@@ -165,6 +173,44 @@ public class RoomBookingService {
         return bookingRepository.findAllByOrderByCreatedAtDesc();
     }
 
+    @Transactional(readOnly = true)
+    public HotelBooking getBooking(String bookingId) {
+        return bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Booking not found: " + bookingId));
+    }
+
+    @Transactional
+    public boolean expirePendingBookingIfOverdue(String bookingId, Instant now) {
+        return expirePendingBookingIfOverdue(bookingId, null, now);
+    }
+
+    @Transactional
+    public boolean expirePendingBookingIfOverdue(String bookingId, String userId, Instant now) {
+        if (!razorpayPaymentsEnabled) return false;
+        if (pendingBookingExpirySeconds < 1) {
+            throw new IllegalStateException("hotel.booking.pending-expiry-seconds must be at least one");
+        }
+        HotelBooking booking = bookingRepository.findByIdForUpdate(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Booking not found: " + bookingId));
+        if (userId != null && !booking.getUserId().equals(userId)) {
+            throw new AccessDeniedException("You can only pay for your own bookings");
+        }
+        if (booking.getStatus() != BookingStatus.PENDING
+                || !List.of(BookingPaymentStatus.UNPAID, BookingPaymentStatus.CHECKOUT_PENDING,
+                BookingPaymentStatus.FAILED).contains(booking.getPaymentStatus())
+                || booking.getCreatedAt().plusSeconds(pendingBookingExpirySeconds).isAfter(now)) {
+            return false;
+        }
+        roomTypeRepository.findByIdForUpdate(booking.getRoomTypeId())
+                .orElseThrow(() -> new ResourceNotFoundException("Room type not found: " + booking.getRoomTypeId()));
+        booking.setPaymentStatus(BookingPaymentStatus.FAILED);
+        booking.setAssignedRoomNumbers(List.of());
+        booking.setStatus(BookingStatus.CANCELLED);
+        bookingRepository.save(booking);
+        publishBookingStatusEvent(booking);
+        return true;
+    }
+
     @Transactional
     public HotelBooking changeStatus(String bookingId, BookingStatus status) {
         if (status != BookingStatus.CONFIRMED && status != BookingStatus.CANCELLED) {
@@ -179,6 +225,17 @@ public class RoomBookingService {
                 .orElseThrow(() -> new ResourceNotFoundException("Room type not found: " + booking.getRoomTypeId()));
         if (status == BookingStatus.CONFIRMED && booking.getStatus() != BookingStatus.PENDING) {
             throw new BookingConflictException("Only pending bookings can be confirmed");
+        }
+        if (status == BookingStatus.CONFIRMED && razorpayPaymentsEnabled
+                && booking.getPaymentStatus() != BookingPaymentStatus.PAID) {
+            throw new BookingConflictException("A booking must be paid before it can be confirmed");
+        }
+        if (status == BookingStatus.CANCELLED
+                && (booking.getPaymentStatus() == BookingPaymentStatus.PAID
+                || booking.getPaymentStatus() == BookingPaymentStatus.REFUND_PENDING
+                || booking.getPaymentStatus() == BookingPaymentStatus.REFUND_FAILED
+                || (razorpayPaymentsEnabled && booking.getPaymentStatus() == BookingPaymentStatus.CHECKOUT_PENDING))) {
+            throw new BookingConflictException("Bookings with an active payment must use the payment cancellation flow");
         }
         if (status == BookingStatus.CANCELLED
                 && (booking.getStatus() == BookingStatus.CHECKED_IN
@@ -195,6 +252,200 @@ public class RoomBookingService {
         bookingRepository.save(booking);
         publishBookingStatusEvent(booking);
         return booking;
+    }
+
+    @Transactional
+    public CheckoutDetails beginCheckout(String userId, String bookingId) {
+        if (!razorpayPaymentsEnabled) {
+            throw new BookingConflictException("Online payments are not enabled");
+        }
+        HotelBooking booking = findBookingForUpdate(bookingId);
+        if (!booking.getUserId().equals(userId)) {
+            throw new AccessDeniedException("You can only pay for your own bookings");
+        }
+        if (booking.getStatus() != BookingStatus.PENDING) {
+            throw new BookingConflictException("Only pending bookings can be paid");
+        }
+        if (booking.getPaymentStatus() == BookingPaymentStatus.PAID
+                || booking.getPaymentStatus() == BookingPaymentStatus.REFUND_PENDING
+                || booking.getPaymentStatus() == BookingPaymentStatus.REFUNDED) {
+            throw new BookingConflictException("This booking already has a payment");
+        }
+        if (booking.getPaymentStatus() == BookingPaymentStatus.UNPAID
+                || booking.getPaymentStatus() == BookingPaymentStatus.FAILED
+                || booking.getPaymentStatus() == BookingPaymentStatus.REFUND_FAILED) {
+            booking.setPaymentStatus(BookingPaymentStatus.CHECKOUT_PENDING);
+            booking.setPaymentAttemptKey(UUID.randomUUID().toString());
+            booking.setRazorpayOrderId(null);
+            bookingRepository.save(booking);
+        } else if (booking.getPaymentAttemptKey() == null) {
+            booking.setPaymentAttemptKey(UUID.randomUUID().toString());
+            bookingRepository.save(booking);
+        }
+        RoomType roomType = roomTypeRepository.findById(booking.getRoomTypeId())
+                .orElseThrow(() -> new ResourceNotFoundException("Room type not found: " + booking.getRoomTypeId()));
+        String hotelName = hotelRepository.findById(booking.getHotelId())
+                .map(hotel -> hotel.getName()).orElse("Stayfinder hotel");
+        return new CheckoutDetails(
+                booking.getId(), booking.getGuestEmail(), hotelName, roomType.getName(),
+                booking.getPricePerNight(), booking.getRooms(), booking.getCheckIn(), booking.getCheckOut(),
+                booking.getPaymentAttemptKey(), booking.getRazorpayOrderId());
+    }
+
+    @Transactional
+    public void saveRazorpayOrder(String bookingId, String attemptKey, String orderId) {
+        HotelBooking booking = findBookingForUpdate(bookingId);
+        if (booking.getStatus() != BookingStatus.PENDING
+                || booking.getPaymentStatus() != BookingPaymentStatus.CHECKOUT_PENDING
+                || !attemptKey.equals(booking.getPaymentAttemptKey())) {
+            throw new BookingConflictException("The booking changed while checkout was being created");
+        }
+        if (booking.getRazorpayOrderId() != null && !booking.getRazorpayOrderId().equals(orderId)) {
+            throw new BookingConflictException("A different Razorpay order is already associated with this booking");
+        }
+        booking.setRazorpayOrderId(orderId);
+        bookingRepository.save(booking);
+    }
+
+    @Transactional
+    public void failCheckoutCreation(String bookingId, String attemptKey) {
+        HotelBooking booking = findBookingForUpdate(bookingId);
+        if (booking.getPaymentStatus() == BookingPaymentStatus.CHECKOUT_PENDING
+                && attemptKey.equals(booking.getPaymentAttemptKey())
+                && booking.getRazorpayOrderId() == null) {
+            booking.setPaymentStatus(BookingPaymentStatus.FAILED);
+            booking.setPaymentAttemptKey(null);
+            bookingRepository.save(booking);
+        }
+    }
+
+    @Transactional
+    public boolean completeRazorpayPayment(String bookingId, String orderId, String paymentId,
+                                           long amountMinor, String currency) {
+        HotelBooking booking = findBookingForUpdate(bookingId);
+        if (booking.getPaymentStatus() == BookingPaymentStatus.PAID
+                && orderId.equals(booking.getRazorpayOrderId())) {
+            return false;
+        }
+        boolean latePaymentAfterCancellation = booking.getStatus() == BookingStatus.CANCELLED
+                && (booking.getPaymentStatus() == BookingPaymentStatus.FAILED
+                || (booking.getPaymentStatus() == BookingPaymentStatus.REFUND_PENDING
+                && paymentId.equals(booking.getRazorpayPaymentId())));
+        if (!orderId.equals(booking.getRazorpayOrderId())
+                || (!latePaymentAfterCancellation
+                && booking.getPaymentStatus() != BookingPaymentStatus.CHECKOUT_PENDING)) {
+            return false;
+        }
+        long expectedAmountMinor = booking.getPricePerNight()
+                .multiply(java.math.BigDecimal.valueOf(booking.getRooms()))
+                .multiply(java.math.BigDecimal.valueOf(
+                        java.time.temporal.ChronoUnit.DAYS.between(booking.getCheckIn(), booking.getCheckOut())))
+                .movePointRight(2)
+                .longValueExact();
+        if (amountMinor != expectedAmountMinor || !"inr".equalsIgnoreCase(currency)) {
+            throw new BookingConflictException("Razorpay payment amount or currency does not match the booking");
+        }
+        if (latePaymentAfterCancellation) {
+            if (booking.getRazorpayRefundId() != null) return false;
+            booking.setPaymentStatus(BookingPaymentStatus.REFUND_PENDING);
+            booking.setRazorpayPaymentId(paymentId);
+            bookingRepository.save(booking);
+            return true;
+        }
+        if (booking.getStatus() != BookingStatus.PENDING) {
+            throw new BookingConflictException("The booking is no longer pending");
+        }
+        roomTypeRepository.findByIdForUpdate(booking.getRoomTypeId())
+                .orElseThrow(() -> new ResourceNotFoundException("Room type not found: " + booking.getRoomTypeId()));
+        booking.setPaymentStatus(BookingPaymentStatus.PAID);
+        booking.setRazorpayPaymentId(paymentId);
+        assignRoomsToBooking(booking);
+        booking.setStatus(BookingStatus.CONFIRMED);
+        bookingRepository.save(booking);
+        publishBookingStatusEvent(booking);
+        return false;
+    }
+
+    @Transactional
+    public CancellationDetails beginCancellation(String bookingId, String userId, boolean administrator) {
+        HotelBooking booking = findBookingForUpdate(bookingId);
+        if (!administrator && !booking.getUserId().equals(userId)) {
+            throw new AccessDeniedException("You can only cancel your own bookings");
+        }
+        if (booking.getStatus() == BookingStatus.CANCELLED
+                && booking.getPaymentStatus() == BookingPaymentStatus.REFUND_PENDING) {
+            return new CancellationDetails(bookingId, booking.getRazorpayPaymentId(), true,
+                    booking.getRazorpayRefundId(), null);
+        }
+        if (booking.getPaymentStatus() == BookingPaymentStatus.REFUND_FAILED) {
+            throw new BookingConflictException("The previous refund failed. Contact support to resolve this booking");
+        }
+        validateCancellableBooking(booking);
+        if (booking.getPaymentStatus() == BookingPaymentStatus.PAID
+                || booking.getPaymentStatus() == BookingPaymentStatus.REFUND_PENDING) {
+            if (booking.getRazorpayPaymentId() == null) {
+                throw new BookingConflictException("The payment cannot be refunded automatically");
+            }
+            booking.setPaymentStatus(BookingPaymentStatus.REFUND_PENDING);
+            bookingRepository.save(booking);
+            return new CancellationDetails(bookingId, booking.getRazorpayPaymentId(), true,
+                    booking.getRazorpayRefundId(), null);
+        }
+        if (booking.getPaymentStatus() == BookingPaymentStatus.REFUNDED) {
+            throw new BookingConflictException("This booking has already been refunded");
+        }
+        if (booking.getPaymentStatus() == BookingPaymentStatus.CHECKOUT_PENDING) {
+            if (booking.getRazorpayOrderId() == null) {
+                throw new BookingConflictException("Checkout is still being prepared. Please try cancelling again shortly");
+            }
+            return new CancellationDetails(
+                    bookingId, null, false, null, booking.getRazorpayOrderId());
+        }
+        cancelLockedBooking(booking);
+        return new CancellationDetails(bookingId, null, false, null, null);
+    }
+
+    @Transactional
+    public void cancelPendingRazorpayCheckout(String bookingId, String orderId) {
+        HotelBooking booking = findBookingForUpdate(bookingId);
+        if (booking.getPaymentStatus() != BookingPaymentStatus.CHECKOUT_PENDING
+                || !orderId.equals(booking.getRazorpayOrderId())
+                || booking.getStatus() != BookingStatus.PENDING) {
+            throw new BookingConflictException("The booking payment changed while cancellation was being processed");
+        }
+        booking.setPaymentStatus(BookingPaymentStatus.FAILED);
+        cancelLockedBooking(booking);
+    }
+
+    @Transactional
+    public void completeRefundAndCancellation(String bookingId, String refundId, boolean refundComplete) {
+        HotelBooking booking = findBookingForUpdate(bookingId);
+        if (booking.getStatus() == BookingStatus.CANCELLED
+                && (booking.getPaymentStatus() == BookingPaymentStatus.REFUNDED
+                || booking.getPaymentStatus() == BookingPaymentStatus.REFUND_PENDING)) {
+            booking.setRazorpayRefundId(refundId);
+            if (refundComplete) booking.setPaymentStatus(BookingPaymentStatus.REFUNDED);
+            bookingRepository.save(booking);
+            return;
+        }
+        if (booking.getPaymentStatus() != BookingPaymentStatus.REFUND_PENDING) {
+            throw new BookingConflictException("No refund is pending for this booking");
+        }
+        booking.setRazorpayRefundId(refundId);
+        booking.setPaymentStatus(refundComplete
+                ? BookingPaymentStatus.REFUNDED : BookingPaymentStatus.REFUND_PENDING);
+        cancelLockedBooking(booking);
+    }
+
+    @Transactional
+    public void updateRazorpayRefundStatus(String bookingId, String refundId, boolean succeeded) {
+        HotelBooking booking = findBookingForUpdate(bookingId);
+        if (!refundId.equals(booking.getRazorpayRefundId())
+                || booking.getPaymentStatus() != BookingPaymentStatus.REFUND_PENDING) {
+            return;
+        }
+        booking.setPaymentStatus(succeeded ? BookingPaymentStatus.REFUNDED : BookingPaymentStatus.REFUND_FAILED);
+        bookingRepository.save(booking);
     }
 
     @Transactional
@@ -216,19 +467,13 @@ public class RoomBookingService {
         if (!booking.getUserId().equals(userId)) {
             throw new AccessDeniedException("You can only cancel your own bookings");
         }
-        if (booking.getStatus() == BookingStatus.CANCELLED) {
-            throw new BookingConflictException("This booking is already cancelled");
+        validateCancellableBooking(booking);
+        if (booking.getPaymentStatus() == BookingPaymentStatus.PAID
+                || booking.getPaymentStatus() == BookingPaymentStatus.REFUND_PENDING
+                || booking.getPaymentStatus() == BookingPaymentStatus.CHECKOUT_PENDING) {
+            throw new BookingConflictException("This booking must be cancelled through the payment flow");
         }
-        if (booking.getStatus() == BookingStatus.CHECKED_IN || booking.getStatus() == BookingStatus.CHECKED_OUT) {
-            throw new BookingConflictException("A guest who has checked in cannot be cancelled");
-        }
-        if (!booking.getCheckIn().isAfter(LocalDate.now())) {
-            throw new BookingConflictException("Bookings cannot be cancelled on or after check-in");
-        }
-        booking.setAssignedRoomNumbers(List.of());
-        booking.setStatus(BookingStatus.CANCELLED);
-        bookingRepository.save(booking);
-        publishBookingStatusEvent(booking);
+        cancelLockedBooking(booking);
     }
 
     @Transactional
@@ -395,6 +640,26 @@ public class RoomBookingService {
     private HotelBooking findBookingForUpdate(String bookingId) {
         return bookingRepository.findByIdForUpdate(bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found: " + bookingId));
+    }
+
+    private void validateCancellableBooking(HotelBooking booking) {
+        if (booking.getStatus() == BookingStatus.CANCELLED) {
+            throw new BookingConflictException("This booking is already cancelled");
+        }
+        if (booking.getStatus() == BookingStatus.CHECKED_IN || booking.getStatus() == BookingStatus.CHECKED_OUT) {
+            throw new BookingConflictException("A guest who has checked in cannot be cancelled");
+        }
+        if (!booking.getCheckIn().isAfter(LocalDate.now())) {
+            throw new BookingConflictException("Bookings cannot be cancelled on or after check-in");
+        }
+    }
+
+    private void cancelLockedBooking(HotelBooking booking) {
+        validateCancellableBooking(booking);
+        booking.setAssignedRoomNumbers(List.of());
+        booking.setStatus(BookingStatus.CANCELLED);
+        bookingRepository.save(booking);
+        publishBookingStatusEvent(booking);
     }
 
     private void publishBookingStatusEvent(HotelBooking booking) {
