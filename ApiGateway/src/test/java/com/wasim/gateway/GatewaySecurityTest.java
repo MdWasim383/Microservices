@@ -108,5 +108,27 @@ class GatewaySecurityTest {
                 .uri("/users/me")
                 .exchange()
                 .expectStatus().isUnauthorized();
+
+        webTestClient.post()
+                .uri("/hotels/bookings/booking-1/checkout")
+                .exchange()
+                .expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void razorpayWebhookIsPublicForProviderDelivery() {
+        webTestClient.post()
+                .uri("/hotels/payments/razorpay/webhook")
+                .header(HttpHeaders.CONTENT_TYPE, "application/json")
+                .bodyValue("{}")
+                .exchange()
+                .expectStatus().value(status ->
+                        assertTrue(status != 401 && status != 403));
+
+        webTestClient.get()
+                .uri("/hotels/payments/razorpay/config")
+                .exchange()
+                .expectStatus().value(status ->
+                        assertTrue(status != 401 && status != 403));
     }
 }

@@ -87,6 +87,7 @@ public class ApiGatewayApplication {
 						.pathMatchers(HttpMethod.POST, "/auth/reset-password", "/auth/password-reset").permitAll()
 						.pathMatchers(HttpMethod.POST, "/auth/register", "/auth/login", "/auth/refresh", "/auth/logout")
 						.permitAll()
+						.pathMatchers(HttpMethod.POST, "/hotels/payments/razorpay/webhook").permitAll()
 						.pathMatchers("/auth/me").authenticated()
 						.pathMatchers("/hotels/bookings", "/hotels/bookings/**").authenticated()
 						.pathMatchers("/users/me").authenticated()

@@ -1,6 +1,7 @@
 package com.wasim.hotel.services;
 
 import com.wasim.hotel.entities.BookingStatus;
+import com.wasim.hotel.entities.BookingPaymentStatus;
 import com.wasim.hotel.entities.HotelRoom;
 import com.wasim.hotel.entities.HotelBooking;
 import com.wasim.hotel.entities.RoomUnitStatus;
@@ -15,19 +16,24 @@ import com.wasim.hotel.repositories.RoomTypeRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -341,6 +347,154 @@ class RoomBookingServiceTest {
         HotelBooking booking = service.createBooking("account-1", "traveller@example.com", request);
 
         assertEquals("traveller@example.com", booking.getGuestEmail());
+    }
+
+    @Test
+    void successfulRazorpayPaymentConfirmsAndAssignsBooking() {
+        ReflectionTestUtils.setField(service, "razorpayPaymentsEnabled", true);
+        LocalDate checkIn = LocalDate.now().plusDays(5);
+        HotelBooking booking = booking("booking-1", checkIn, checkIn.plusDays(2), BookingStatus.PENDING, 1);
+        booking.setPaymentStatus(BookingPaymentStatus.CHECKOUT_PENDING);
+        booking.setRazorpayOrderId("order_test_1");
+        when(bookingRepository.findByIdForUpdate("booking-1")).thenReturn(Optional.of(booking));
+        when(roomTypeRepository.findByIdForUpdate("room-type-1")).thenReturn(Optional.of(roomType()));
+        when(bookingRepository.findOverlappingBookings(
+                "room-type-1", List.of(BookingStatus.CONFIRMED, BookingStatus.CHECKED_IN),
+                checkIn.plusDays(2), checkIn)).thenReturn(List.of());
+        when(hotelRoomRepository.findByRoomTypeIdOrderByRoomNumberAsc("room-type-1"))
+                .thenReturn(List.of(room("room-1", "R001", RoomUnitStatus.AVAILABLE)));
+        when(bookingRepository.save(booking)).thenReturn(booking);
+
+        service.completeRazorpayPayment("booking-1", "order_test_1", "pay_test_1", 25000, "INR");
+
+        assertEquals(BookingPaymentStatus.PAID, booking.getPaymentStatus());
+        assertEquals(BookingStatus.CONFIRMED, booking.getStatus());
+        assertEquals(List.of("R001"), booking.getAssignedRoomNumbers());
+        assertEquals("pay_test_1", booking.getRazorpayPaymentId());
+    }
+
+    @Test
+    void rejectsRazorpayPaymentAmountThatDoesNotMatchTheBooking() {
+        ReflectionTestUtils.setField(service, "razorpayPaymentsEnabled", true);
+        LocalDate checkIn = LocalDate.now().plusDays(5);
+        HotelBooking booking = booking("booking-1", checkIn, checkIn.plusDays(2), BookingStatus.PENDING, 1);
+        booking.setPaymentStatus(BookingPaymentStatus.CHECKOUT_PENDING);
+        booking.setRazorpayOrderId("order_test_1");
+        when(bookingRepository.findByIdForUpdate("booking-1")).thenReturn(Optional.of(booking));
+
+        assertThrows(BookingConflictException.class,
+                () -> service.completeRazorpayPayment("booking-1", "order_test_1", "pay_test_1", 1, "INR"));
+
+        verify(bookingRepository, never()).save(any());
+    }
+
+    @Test
+    void expiresOverdueUnpaidBookingAndReleasesReservedRooms() {
+        ReflectionTestUtils.setField(service, "razorpayPaymentsEnabled", true);
+        ReflectionTestUtils.setField(service, "pendingBookingExpirySeconds", 900L);
+        Instant now = Instant.now();
+        LocalDate checkIn = LocalDate.now().plusDays(5);
+        HotelBooking booking = new HotelBooking(
+                "booking-1", "room-type-1", "hotel-1", "account-1",
+                checkIn, checkIn.plusDays(2), 1, 1, new BigDecimal("125.00"),
+                BookingStatus.PENDING, now.minusSeconds(901));
+        booking.setPaymentStatus(BookingPaymentStatus.CHECKOUT_PENDING);
+        booking.setRazorpayOrderId("order_test_1");
+        booking.setAssignedRoomNumbers(List.of("R001"));
+        when(bookingRepository.findByIdForUpdate("booking-1")).thenReturn(Optional.of(booking));
+        when(roomTypeRepository.findByIdForUpdate("room-type-1")).thenReturn(Optional.of(roomType()));
+
+        boolean expired = service.expirePendingBookingIfOverdue("booking-1", now);
+
+        assertTrue(expired);
+        assertEquals(BookingStatus.CANCELLED, booking.getStatus());
+        assertEquals(BookingPaymentStatus.FAILED, booking.getPaymentStatus());
+        assertEquals(List.of(), booking.getAssignedRoomNumbers());
+        assertEquals("order_test_1", booking.getRazorpayOrderId());
+        verify(bookingRepository).save(booking);
+        ArgumentCaptor<BookingStatusChangedEvent> event =
+                ArgumentCaptor.forClass(BookingStatusChangedEvent.class);
+        verify(eventPublisher).publishEvent(event.capture());
+        assertEquals(BookingStatus.CANCELLED, event.getValue().status());
+    }
+
+    @Test
+    void doesNotExpireBookingBeforeConfiguredPaymentWindow() {
+        ReflectionTestUtils.setField(service, "razorpayPaymentsEnabled", true);
+        ReflectionTestUtils.setField(service, "pendingBookingExpirySeconds", 900L);
+        Instant now = Instant.now();
+        LocalDate checkIn = LocalDate.now().plusDays(5);
+        HotelBooking booking = new HotelBooking(
+                "booking-1", "room-type-1", "hotel-1", "account-1",
+                checkIn, checkIn.plusDays(2), 1, 1, new BigDecimal("125.00"),
+                BookingStatus.PENDING, now.minusSeconds(899));
+        when(bookingRepository.findByIdForUpdate("booking-1")).thenReturn(Optional.of(booking));
+
+        boolean expired = service.expirePendingBookingIfOverdue("booking-1", now);
+
+        assertFalse(expired);
+        assertEquals(BookingStatus.PENDING, booking.getStatus());
+        verify(bookingRepository, never()).save(any());
+    }
+
+    @Test
+    void guestCannotTriggerExpiryOfAnotherUsersBookingDuringCheckout() {
+        ReflectionTestUtils.setField(service, "razorpayPaymentsEnabled", true);
+        ReflectionTestUtils.setField(service, "pendingBookingExpirySeconds", 900L);
+        Instant now = Instant.now();
+        LocalDate checkIn = LocalDate.now().plusDays(5);
+        HotelBooking booking = new HotelBooking(
+                "booking-1", "room-type-1", "hotel-1", "owner-1",
+                checkIn, checkIn.plusDays(2), 1, 1, new BigDecimal("125.00"),
+                BookingStatus.PENDING, now.minusSeconds(901));
+        when(bookingRepository.findByIdForUpdate("booking-1")).thenReturn(Optional.of(booking));
+
+        assertThrows(AccessDeniedException.class,
+                () -> service.expirePendingBookingIfOverdue("booking-1", "other-user", now));
+
+        assertEquals(BookingStatus.PENDING, booking.getStatus());
+        verify(bookingRepository, never()).save(any());
+    }
+
+    @Test
+    void doesNotExpirePendingBookingsWhenOnlinePaymentsAreDisabled() {
+        ReflectionTestUtils.setField(service, "razorpayPaymentsEnabled", false);
+
+        boolean expired = service.expirePendingBookingIfOverdue("booking-1", Instant.now());
+
+        assertFalse(expired);
+        verify(bookingRepository, never()).findByIdForUpdate(any());
+    }
+
+    @Test
+    void lateRazorpayPaymentForCancelledBookingRequiresAutomaticRefund() {
+        LocalDate checkIn = LocalDate.now().plusDays(5);
+        HotelBooking booking = booking("booking-1", checkIn, checkIn.plusDays(2), BookingStatus.CANCELLED, 1);
+        booking.setPaymentStatus(BookingPaymentStatus.FAILED);
+        booking.setRazorpayOrderId("order_test_1");
+        when(bookingRepository.findByIdForUpdate("booking-1")).thenReturn(Optional.of(booking));
+        when(bookingRepository.save(booking)).thenReturn(booking);
+
+        boolean refundRequired = service.completeRazorpayPayment(
+                "booking-1", "order_test_1", "pay_test_1", 25000, "INR");
+
+        assertTrue(refundRequired);
+        assertEquals(BookingPaymentStatus.REFUND_PENDING, booking.getPaymentStatus());
+        assertEquals("pay_test_1", booking.getRazorpayPaymentId());
+    }
+
+    @Test
+    void preventsAdminConfirmationBeforeRazorpayPaymentWhenPaymentsAreEnabled() {
+        ReflectionTestUtils.setField(service, "razorpayPaymentsEnabled", true);
+        HotelBooking booking = booking("booking-1", LocalDate.now().plusDays(5),
+                LocalDate.now().plusDays(7), BookingStatus.PENDING, 1);
+        when(bookingRepository.findByIdForUpdate("booking-1")).thenReturn(Optional.of(booking));
+        when(roomTypeRepository.findByIdForUpdate("room-type-1")).thenReturn(Optional.of(roomType()));
+
+        assertThrows(BookingConflictException.class,
+                () -> service.changeStatus("booking-1", BookingStatus.CONFIRMED));
+
+        verify(bookingRepository, never()).save(any());
     }
 
     @Test

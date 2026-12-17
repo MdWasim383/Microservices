@@ -1,5 +1,6 @@
 package com.wasim.hotel.entities;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.ElementCollection;
@@ -14,6 +15,7 @@ import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -43,6 +45,26 @@ public class HotelBooking {
 
     @Column(name = "email_notification_sent_at")
     private Instant emailNotificationSentAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payment_status", nullable = false, length = 20)
+    private BookingPaymentStatus paymentStatus = BookingPaymentStatus.UNPAID;
+
+    @Column(name = "razorpay_order_id", length = 255)
+    @JsonIgnore
+    private String razorpayOrderId;
+
+    @Column(name = "razorpay_payment_id", length = 255)
+    @JsonIgnore
+    private String razorpayPaymentId;
+
+    @Column(name = "razorpay_refund_id", length = 255)
+    @JsonIgnore
+    private String razorpayRefundId;
+
+    @Column(name = "payment_attempt_key", length = 36)
+    @JsonIgnore
+    private String paymentAttemptKey;
 
     @Column(name = "check_in", nullable = false)
     private LocalDate checkIn;
@@ -103,11 +125,20 @@ public class HotelBooking {
     public String getGuestEmail() { return guestEmail; }
     public EmailNotificationStatus getEmailNotificationStatus() { return emailNotificationStatus; }
     public Instant getEmailNotificationSentAt() { return emailNotificationSentAt; }
+    public BookingPaymentStatus getPaymentStatus() { return paymentStatus; }
+    public String getRazorpayOrderId() { return razorpayOrderId; }
+    public String getRazorpayPaymentId() { return razorpayPaymentId; }
+    public String getRazorpayRefundId() { return razorpayRefundId; }
+    public String getPaymentAttemptKey() { return paymentAttemptKey; }
     public LocalDate getCheckIn() { return checkIn; }
     public LocalDate getCheckOut() { return checkOut; }
     public int getGuests() { return guests; }
     public int getRooms() { return rooms; }
     public BigDecimal getPricePerNight() { return pricePerNight; }
+    public BigDecimal getTotalAmount() {
+        return pricePerNight.multiply(BigDecimal.valueOf(rooms))
+                .multiply(BigDecimal.valueOf(ChronoUnit.DAYS.between(checkIn, checkOut)));
+    }
     public BookingStatus getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getCheckedInAt() { return checkedInAt; }
@@ -121,6 +152,11 @@ public class HotelBooking {
     public void setEmailNotificationSentAt(Instant emailNotificationSentAt) {
         this.emailNotificationSentAt = emailNotificationSentAt;
     }
+    public void setPaymentStatus(BookingPaymentStatus paymentStatus) { this.paymentStatus = paymentStatus; }
+    public void setRazorpayOrderId(String razorpayOrderId) { this.razorpayOrderId = razorpayOrderId; }
+    public void setRazorpayPaymentId(String razorpayPaymentId) { this.razorpayPaymentId = razorpayPaymentId; }
+    public void setRazorpayRefundId(String razorpayRefundId) { this.razorpayRefundId = razorpayRefundId; }
+    public void setPaymentAttemptKey(String paymentAttemptKey) { this.paymentAttemptKey = paymentAttemptKey; }
     public void setCheckedInAt(Instant checkedInAt) { this.checkedInAt = checkedInAt; }
     public void setCheckedOutAt(Instant checkedOutAt) { this.checkedOutAt = checkedOutAt; }
     public void setAssignedRoomNumbers(List<String> assignedRoomNumbers) {
