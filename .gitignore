@@ -1,10 +1,12 @@
 ﻿
-# Maven build output
+# Maven build files
 **/target/
+.mvn/wrapper/maven-wrapper.jar
 
-# IntelliJ
+# IntelliJ IDEA
 .idea/
 *.iml
+out/
 
 # Environment variables and secrets
 .env
@@ -13,7 +15,21 @@
 
 # Logs
 *.log
+logs/
 
-# OS files
+# Java
+*.class
+
+# Operating system files
 .DS_Store
 Thumbs.db
+desktop.ini
+
+# Frontend dependencies and builds
+**/node_modules/
+**/dist/
+**/.vite/
+
+# Temporary files
+*.tmp
+*.bak
